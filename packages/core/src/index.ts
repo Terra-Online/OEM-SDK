@@ -6,5 +6,6 @@ export { withOEMAbort } from './abort';
 export { validateOEMManifest, checkOEMManifestVersion } from './validation';
 export { resolveOEMAsset } from './resources';
 export * from './manifest';
+export { loadOEMLayer, type OEMLayer } from './layers';
 export * from './coordinates';
 export { createOEMCoordinateSnapshot } from './snapshot';

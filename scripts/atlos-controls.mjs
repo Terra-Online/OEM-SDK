@@ -1,3 +1,5 @@
+const isLabel = (value) => typeof value === 'string' && value.trim().length > 0;
+
 /** Read only the UI messages included in the SDK's static control bundle. */
 export function getControlMessages(uiMessages, locale) {
   // Atlos now keeps the localized legal label in its binding document links.
@@ -17,8 +19,15 @@ export function getControlMessages(uiMessages, locale) {
     brandName: uiMessages.meta?.title,
     termsOfService,
   };
-  if (!Object.values(messages).every((value) => typeof value === 'string' && value.trim())) {
+  if (!Object.values(messages).every(isLabel)) {
     throw new Error(`Missing Atlos control messages for locale: ${locale}`);
+  }
+  const optional = {
+    layerPreview: uiMessages.mapControls?.layerPreview,
+    mainMap: uiMessages.mapControls?.mainMap,
+  };
+  for (const [key, value] of Object.entries(optional)) {
+    if (isLabel(value)) messages[key] = value;
   }
   return messages;
 }

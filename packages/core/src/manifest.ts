@@ -1,7 +1,5 @@
-import { withOEMAbort } from './abort';
 import { checkOEMManifestVersion } from './validation';
-import { resourceError } from './errors';
-import { resolveOEMAsset } from './resources';
+import { fetchResource, resolveOEMAsset } from './resources';
 import type { OEMManifest, OEMRegion, OEMResources } from './types';
 
 /** Default static origin used by OEM clients. */
@@ -35,19 +33,7 @@ export function normalizeOEMLocale(requested: string, available: string[], fallb
 
 /** Fetches a JSON asset without credentials for a static CDN request. */
 export async function fetchOEMJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  signal?.throwIfAborted();
-  try {
-    const response = await withOEMAbort(
-      fetch(url, { signal, credentials: 'omit', headers: { Accept: 'application/json' } }),
-      signal,
-    );
-    if (!response.ok)
-      throw resourceError('fetch', new Error(`Static resource failed (${response.status}): ${url}`));
-    return await withOEMAbort(response.json() as Promise<T>, signal);
-  } catch (error) {
-    signal?.throwIfAborted();
-    throw resourceError('fetch', error);
-  }
+  return fetchResource(url, signal, 'application/json', (response) => response.json() as Promise<T>);
 }
 
 /** Loads a trusted manifest and checks only its schema compatibility. */

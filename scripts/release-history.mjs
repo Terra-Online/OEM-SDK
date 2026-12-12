@@ -40,6 +40,23 @@ export function latestReleaseHistory(entries) {
   };
 }
 
+// Keep one comparison snapshot for the current build without duplicating hotfixes in versions.
+export function releaseHistory(entries, active) {
+  const history = latestReleaseHistory([...entries, active]);
+  const previous = entries
+    .filter(
+      (entry) =>
+        entry.id !== active.id &&
+        entry.gameVersion === active.gameVersion &&
+        entry.gameBuild === active.gameBuild &&
+        compareReleaseTime(entry, active) < 0,
+    )
+    .sort(compareReleaseTime)
+    .at(-1);
+  if (previous) history.previous = previous;
+  return history;
+}
+
 function validateHistoryEntry(entry) {
   if (
     !entry ||

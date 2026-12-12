@@ -18,6 +18,8 @@ channel 是可更新的小型指標。schema v1 release manifest 選擇一套完
 
 Demo 從 `/channels/history.json` 讀取各遊戲版本、各 hotfix 對應的最新資料批次。資料發佈通過預檢後會更新索引。`pnpm deploy:data -- --confirm-release <releaseId> --history-only` 可從已發佈的 manifest 重建索引。
 
+可選的 `previous` 欄位保留目前 hotfix 的上一批資料，方便比較。
+
 ## 公共路徑
 
 ```text

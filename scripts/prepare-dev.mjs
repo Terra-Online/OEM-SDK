@@ -4,8 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const publicRoot = path.join(root, 'public');
-const channelPath = path.join(root, 'public/channels/stable.json');
+const candidate = process.argv.includes('--candidate');
+const publicRoot = path.join(root, candidate ? 'artifacts/candidate/public' : 'public');
+const channelPath = path.join(publicRoot, 'channels/stable.json');
 
 const hasPreparedData = async () => {
   try {
@@ -28,6 +29,11 @@ const hasPreparedData = async () => {
       ...(manifest.fontLicenses ?? []),
       ...Object.values(manifest.locales ?? {}),
       ...Object.values(manifest.behaviors?.files ?? {}),
+      ...Object.values(manifest.layers?.levels ?? {}).flatMap(({ metadata, terrain, landmark }) => [
+        metadata,
+        terrain,
+        landmark,
+      ]),
       ...(manifest.points ?? []),
       ...(manifest.regions ?? []).flatMap((region) => [
         ...(region.points ?? []),
@@ -71,6 +77,7 @@ const hasPreparedData = async () => {
 };
 
 if (!(await hasPreparedData())) {
+  if (candidate) throw new Error('Missing candidate data. Run pnpm export:atlos --candidate first.');
   console.log('Local map data is missing; exporting it once for the dev server.');
   await new Promise((resolvePromise, reject) => {
     const child = spawn(

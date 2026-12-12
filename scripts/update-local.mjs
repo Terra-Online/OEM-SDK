@@ -7,6 +7,15 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const demoOnly = process.argv.includes('--demo-only');
 const publish = process.argv.includes('--publish');
 if (demoOnly && publish) throw new Error('--demo-only cannot be combined with --publish');
+if (process.argv.includes('--candidate'))
+  throw new Error('Use pnpm export:atlos --candidate for a local review without replacing stable data.');
+const exportFlags = process.argv
+  .slice(2)
+  .filter(
+    (arg) =>
+      arg === '--include-layers' || arg.startsWith('--game-version=') || arg.startsWith('--game-build='),
+  );
+if (demoOnly && exportFlags.length) throw new Error('--demo-only cannot change exported data');
 
 const run = (command, args) =>
   new Promise((resolve, reject) => {
@@ -23,7 +32,7 @@ if (demoOnly) {
   await run('pnpm', ['build:demo']);
   console.log('Updated demo locally; manifest and channel were not changed.');
 } else {
-  await run('pnpm', ['export:atlos']);
+  await run('pnpm', ['export:atlos', ...exportFlags]);
   await run('pnpm', ['validate:export']);
   await run('pnpm', ['build:demo']);
   await run(process.execPath, [path.join(root, 'scripts/prepare-r2-upload.mjs')]);

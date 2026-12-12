@@ -134,6 +134,8 @@ export interface OEMRegion {
 export interface OEMControlMessages {
   layerSelect: string;
   satellite?: string;
+  layerPreview?: string;
+  mainMap?: string;
   zoomIn: string;
   zoomOut: string;
   /** Localized product name used by the built-in attribution. */
@@ -159,6 +161,12 @@ export interface OEMManifest {
   pointIndex?: OEMAsset;
   /** Optional behavior sidecars; older releases omit this field. */
   behaviors?: OEMBehaviorCatalog;
+  /** Default 3D level per subregion and all loadable levels, including portal interiors. */
+  layers?: {
+    version: 2;
+    regions: Record<string, string>;
+    levels: Record<string, { subregion: string; metadata: OEMAsset; terrain: OEMAsset; landmark?: OEMAsset }>;
+  };
   fonts?: OEMFontAsset[];
   fontLicense?: OEMAsset;
   fontLicenses?: OEMAsset[];

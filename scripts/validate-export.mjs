@@ -4,8 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeOEMBehaviors, gameToOEMPosition, mapToGameXZPosition } from './core-codec.mjs';
 import { validateAtlosWalls } from './atlos-supplements.mjs';
+import { validateAtlosLayers } from './atlos-layers.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = fileURLToPath(
+  new URL(process.argv.includes('--candidate') ? '../artifacts/candidate/' : '../', import.meta.url),
+);
 const SCHEMA_VERSION = 1;
 const publicRoot = path.join(root, 'public');
 const fail = (message) => {
@@ -29,14 +32,15 @@ const validatePath = (value) => {
     fail(`Unsafe resource path: ${value}`);
   }
 };
-const readRef = async (ref) => {
+const validateFileRef = async (ref) => {
   validatePath(ref.path);
   const filename = path.join(publicRoot, ref.path);
   const bytes = await fs.readFile(filename);
   if (bytes.byteLength !== ref.bytes) fail(`Resource size mismatch: ${ref.path}`);
   if (hash(bytes) !== ref.sha256) fail(`Resource hash mismatch: ${ref.path}`);
-  return JSON.parse(bytes.toString());
+  return bytes;
 };
+const readRef = async (ref) => JSON.parse((await validateFileRef(ref)).toString());
 const validateBoundaryCollection = (value, regionId, allowEmpty) => {
   if (
     !value ||
@@ -93,12 +97,6 @@ const decodePoint = (raw, region, shardPath) => {
       floorId: tier === 0 ? 'M' : `${tier < 0 ? 'B' : 'L'}${Math.abs(Math.trunc(tier))}`,
     },
   };
-};
-const validateFileRef = async (ref) => {
-  validatePath(ref.path);
-  const bytes = await fs.readFile(path.join(publicRoot, ref.path));
-  if (bytes.byteLength !== ref.bytes) fail(`Resource size mismatch: ${ref.path}`);
-  if (hash(bytes) !== ref.sha256) fail(`Resource hash mismatch: ${ref.path}`);
 };
 const walk = async (directory) => {
   const entries = await fs.readdir(directory, { withFileTypes: true });
@@ -228,7 +226,7 @@ for (const [locale, ref] of localeEntries)
   requirePath(ref.path, `${markerRoot}/locales/${locale}/places.json`);
 await Promise.all(localeEntries.map(([, ref]) => readRef(ref)));
 
-const ids = new Set();
+const pointSubregions = new Map();
 let pointCount = 0;
 let coveredTiles = 0;
 for (const region of manifest.regions) {
@@ -297,10 +295,10 @@ for (const region of manifest.regions) {
     if (!Array.isArray(rawPoints)) fail(`Point shard is not an array: ${ref.path}`);
     const points = rawPoints.map((point) => decodePoint(point, region, ref.path)).filter(Boolean);
     for (const point of points) {
-      if (ids.has(point.id)) fail(`Duplicate point ID: ${point.id}`);
+      if (pointSubregions.has(point.id)) fail(`Duplicate point ID: ${point.id}`);
       if (!/^\d+$/.test(point.id) || BigInt(point.id) >= 1n << 36n)
         fail(`Point ID cannot use an OEM short link: ${point.id}`);
-      ids.add(point.id);
+      pointSubregions.set(point.id, point.subregionId);
       pointCount += 1;
       if (point.regionId !== region.id) fail(`Point region mismatch: ${point.id}`);
       if (!subregionIds.has(point.subregionId))
@@ -359,9 +357,20 @@ for (const region of manifest.regions) {
   }
 }
 if (Object.keys(pointIndex).length !== pointCount) fail('Point index cardinality mismatch');
+const layerStats = manifest.layers
+  ? await validateAtlosLayers(
+      manifest.layers,
+      (ref) => {
+        requirePrefix(ref.path, `${mapRoot}/layers`);
+        return validateFileRef(ref);
+      },
+      pointSubregions,
+      manifest.regions,
+    )
+  : undefined;
 for (const record of behaviorRecords) {
-  if (!ids.has(record.anchorId)) fail(`Unknown behavior anchor: ${record.anchorId}`);
-  if (record.kind === 'relation' && !ids.has(record.targetId))
+  if (!pointSubregions.has(record.anchorId)) fail(`Unknown behavior anchor: ${record.anchorId}`);
+  if (record.kind === 'relation' && !pointSubregions.has(record.targetId))
     fail(`Unknown behavior relation target: ${record.targetId}`);
 }
 
@@ -461,6 +470,7 @@ console.log(
       regions: manifest.regions.length,
       locales: localeEntries.length,
       points: pointCount,
+      layers: layerStats,
       tiles: tileFiles.length,
       cloudflareChanges: false,
       warnings: warnings.length,

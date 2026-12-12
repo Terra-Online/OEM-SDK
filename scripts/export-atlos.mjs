@@ -7,6 +7,9 @@ import { resolveGameVersion, DEFAULT_GAME_DATA_ROOT } from './game-version.mjs';
 import { getControlMessages } from './atlos-controls.mjs';
 import { gameToOEMPosition } from './core-codec.mjs';
 import { exportAtlosBehaviors } from './atlos-behaviors.mjs';
+import { validateAtlosCoverage } from './atlos-coverage.mjs';
+import { exportAtlosLayers } from './atlos-layers.mjs';
+import { withMarkerMessages } from './atlos-marker-messages.mjs';
 import { validateAtlosWalls } from './atlos-supplements.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -22,8 +25,10 @@ const gameVersion = resolvedGameVersion.path;
 const gameBuild = resolvedGameVersion.gameBuild;
 const gameVersionLabel = resolvedGameVersion.gameVersionLabel;
 const releasePlaceholder = '__release__';
-const publicOutput = path.join(root, 'public');
-const output = path.join(root, '.export-tmp');
+// Keep local reviews independent of the prepared release and its upload plan.
+const outputRoot = args.includes('--candidate') ? path.join(root, 'artifacts/candidate') : root;
+const publicOutput = path.join(outputRoot, 'public');
+const output = path.join(outputRoot, '.export-tmp');
 await fs.rm(output, { recursive: true, force: true });
 const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const pointIdLimit = 1n << 36n;
@@ -312,6 +317,12 @@ const exportTiles = async (tileSource) => {
 const standardTiles = await exportTiles('clips');
 const satelliteTiles = await exportTiles('satellite');
 const { coverage, ignoredTileRegions, ignoredTileCount } = standardTiles;
+validateAtlosCoverage(
+  coverage,
+  satelliteTiles.coverage,
+  await read('src/data/map/tileCoverage.json'),
+  await read('src/data/map/satelliteCoverage.json'),
+);
 const tileIndex = [...standardTiles.tileIndex, ...satelliteTiles.tileIndex].sort((a, b) =>
   a.relative.localeCompare(b.relative),
 );
@@ -496,7 +507,7 @@ const normalizePointType = (point) => {
   if (/^int_vending_machine_area/i.test(sourceType)) return 'white_auto_vender';
   throw new Error(`Unmapped marker type ${JSON.stringify(sourceType)} for point ${point.id}`);
 };
-const pointIds = new Set();
+const pointSubregions = new Map();
 const stats = {};
 const pointIndex = {};
 const regions = [];
@@ -603,7 +614,8 @@ for (const [id, config] of Object.entries(regionSource)) {
     });
     const corrected = applyMarkerOverrides(normalized, overrides, { subregionId });
     const points = corrected.flatMap((point) => {
-      if (!point.id || pointIds.has(point.id)) throw new Error(`Duplicate/invalid point ID: ${point.id}`);
+      if (!point.id || pointSubregions.has(point.id))
+        throw new Error(`Duplicate/invalid point ID: ${point.id}`);
       if (!/^\d+$/.test(point.id) || BigInt(point.id) >= pointIdLimit)
         throw new Error(`Point ID cannot use an OEM short link: ${point.id}`);
       if (![point.x, point.y, point.z, point.tier].every(Number.isFinite))
@@ -618,7 +630,7 @@ for (const [id, config] of Object.entries(regionSource)) {
       }
       const type = normalizePointType(point);
       if (!types[type]) throw new Error(`Normalized marker type is unavailable: ${point.type} -> ${type}`);
-      pointIds.add(point.id);
+      pointSubregions.set(point.id, point.subregId);
       // Preserve Atlos' compact tuple representation. The runtime decodes
       // tuples using the same fallback-subregion rules as Atlos' interpreter.
       if (point.subregId === subregionId) return [[point.id, point.z, point.x, point.y, point.tier, type]];
@@ -714,10 +726,14 @@ for (const [id, config] of Object.entries(regionSource)) {
   };
   regions.push(region);
 }
+// SDK v1 renders labels as plain text, including in older clients.
+const rubySource = 'src/lib/i18n/ruby.js';
+sourceFiles[rubySource] = sha256(await fs.readFile(path.join(source, rubySource)));
+const { plainRubyText } = await import(pathToFileURL(path.join(source, rubySource)).href);
 const flatten = (value, prefix = '', result = {}) => {
   for (const [key, entry] of Object.entries(value)) {
     const name = prefix ? `${prefix}.${key}` : key;
-    if (typeof entry === 'string') result[name] = entry;
+    if (typeof entry === 'string') result[name] = plainRubyText(entry);
     else if (entry && typeof entry === 'object') flatten(entry, name, result);
   }
   return result;
@@ -726,14 +742,18 @@ const locales = {};
 const localeBundles = {};
 const controls = {};
 const fallback = flatten(await read('src/locale/data/region/en-US.json'));
+const fallbackMarkers = (await read('src/locale/data/game/en-US.json')).markerType;
 for (const filename of (await fs.readdir(path.join(source, 'src/locale/data/region'))).sort()) {
   if (!filename.endsWith('.json')) continue;
   const sourceLocale = filename.replace('.json', '');
   const locale = sourceLocale === 'zh-TW' ? 'zh-HK' : sourceLocale;
-  const messages = { ...fallback, ...flatten(await read(`src/locale/data/region/${filename}`)) };
+  const places = { ...fallback, ...flatten(await read(`src/locale/data/region/${filename}`)) };
+  const markerType =
+    locale === 'en-US' ? fallbackMarkers : (await read(`src/locale/data/game/${filename}`)).markerType;
   const uiMessages = await read(`src/locale/data/ui/${locale}.json`);
-  localeBundles[locale] = messages;
+  localeBundles[locale] = places;
   controls[locale] = getControlMessages(uiMessages, locale);
+  const messages = withMarkerMessages(places, { types, markerType, fallbackMarkers, locale, plainRubyText });
   locales[locale] = await versionedObject('marker', `locales/${locale}/places.json`, messages);
 }
 for (const region of regions) {
@@ -761,7 +781,10 @@ for (const region of regions) {
 const pointIndexRef = await versionedObject('marker', 'point-index.json', pointIndex);
 const typeRef = await versionedObject('marker', 'type.json', types);
 const behaviors = await exportAtlosBehaviors({ read, versionedObject, icon, regions });
-const releaseId = `atlos-${sha256(JSON.stringify({ schemaVersion: SCHEMA_VERSION, gameVersion, gameBuild, regions, types: typeRef, pointIndex: pointIndexRef, behaviors, locales, controls, fonts, fontLicense, fontLicenses, tileContentHash })).slice(0, 7)}`;
+const layers = args.includes('--include-layers')
+  ? await exportAtlosLayers({ source, sourceFiles, versionedObject, pointSubregions, regions, plainRubyText })
+  : undefined;
+const releaseId = `atlos-${sha256(JSON.stringify({ schemaVersion: SCHEMA_VERSION, gameVersion, gameBuild, regions, types: typeRef, pointIndex: pointIndexRef, behaviors, layers, locales, controls, fonts, fontLicense, fontLicenses, tileContentHash })).slice(0, 7)}`;
 const placeholderPathSegment = `/${gameVersion}/${releasePlaceholder}/`;
 const releasePathSegment = `/${gameVersion}/${releaseId}/`;
 const finalizeReleasePaths = (value) => {
@@ -773,7 +796,7 @@ const finalizeReleasePaths = (value) => {
   }
   return value;
 };
-for (const value of [regions, types, pointIndex, typeRef, pointIndexRef, behaviors, locales])
+for (const value of [regions, types, pointIndex, typeRef, pointIndexRef, behaviors, layers, locales])
   finalizeReleasePaths(value);
 for (const [name, value, ref] of [
   ['type.json', types, typeRef],
@@ -821,6 +844,7 @@ const manifest = {
   types: typeRef,
   pointIndex: pointIndexRef,
   behaviors,
+  layers,
   fonts,
   fontLicense,
   fontLicenses,
@@ -852,9 +876,9 @@ await write(
 );
 await fs.rm(publicOutput, { recursive: true, force: true });
 await fs.rename(output, publicOutput);
-await fs.mkdir(path.join(root, 'artifacts'), { recursive: true });
+await fs.mkdir(path.join(outputRoot, 'artifacts'), { recursive: true });
 await fs.writeFile(
-  path.join(root, 'artifacts/export-report.json'),
+  path.join(outputRoot, 'artifacts/export-report.json'),
   JSON.stringify(
     {
       releaseId,
@@ -867,7 +891,7 @@ await fs.writeFile(
       buildCommit: resolvedGameVersion.buildCommit,
       tileContentHash,
       tileCount: tileIndex.length,
-      pointCount: pointIds.size,
+      pointCount: pointSubregions.size,
       typeCount: Object.keys(types).length,
       stats,
       missingIcons,
@@ -899,7 +923,7 @@ console.log(
       versionSource: resolvedGameVersion.source,
       buildSource: resolvedGameVersion.buildSource,
       tiles: tileIndex.length,
-      points: pointIds.size,
+      points: pointSubregions.size,
       missingIcons: missingIcons.length,
       aliasedIcons,
       typeCount: Object.keys(types).length,

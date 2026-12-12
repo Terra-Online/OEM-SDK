@@ -39,6 +39,10 @@ ESM with TypeScript declarations; safe to import during SSR. Coordinate function
 
 `OEMManifest.behaviors` optionally advertises release-scoped tuple-v1 sidecars. `decodeOEMBehaviors(rows, catalog)` validates and decodes all four behavior families, preserving normalized `[z, x]` coordinates. `findOEMBehaviors(records, pointId)` resolves direct records and the butterfly route behind a selected related chest. These functions and `OEMBehavior` types require no renderer or DOM.
 
+## 3D Layers
+
+When `manifest.layers` is present, [`loadOEMLayer(resources, manifest, level, signal?)`](https://github.com/Terra-Online/OEM-SDK/blob/main/docs/api.md#layers) returns a `Promise<OEMLayer>` with typed geometry, floors and point anchors. No renderer is required. Use `manifest.layers.regions[subregionId]` for the default level or select an interior explicitly from `manifest.layers.levels`. Check `layer.points[pointId]` before reading an anchor.
+
 ## Documentation
 
 - [API and coordinates](https://github.com/Terra-Online/OEM-SDK/blob/main/docs/api.md)

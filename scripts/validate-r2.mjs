@@ -121,6 +121,7 @@ const expectedContentType = (resourcePath) => {
   if (resourcePath.endsWith('.json')) return 'application/json';
   if (resourcePath.endsWith('.webp')) return 'image/webp';
   if (resourcePath.endsWith('.woff2')) return 'font/woff2';
+  if (resourcePath.endsWith('.bin')) return 'application/octet-stream';
   if (resourcePath.endsWith('.txt')) return 'text/plain';
   fail(`Unknown published resource type: ${resourcePath}`);
 };
@@ -175,6 +176,11 @@ addReference(manifestReference);
 addReference(localManifest.types);
 addReference(localManifest.pointIndex);
 for (const reference of Object.values(localManifest.behaviors?.files ?? {})) addReference(reference);
+for (const level of Object.values(localManifest.layers?.levels ?? {})) {
+  addReference(level.metadata);
+  addReference(level.terrain);
+  addReference(level.landmark);
+}
 for (const font of localManifest.fonts ?? []) addReference(font);
 if (localManifest.fontLicense) addReference(localManifest.fontLicense);
 for (const license of localManifest.fontLicenses ?? []) addReference(license);

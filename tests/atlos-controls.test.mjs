@@ -15,12 +15,34 @@ const ui = {
 
 describe('Atlos control export', () => {
   it('reads the legal label without depending on the removed terms/storage panel', () => {
-    expect(getControlMessages(ui, 'de-DE')).toEqual({
+    expect(getControlMessages(ui, 'de-DE')).toStrictEqual({
       layerSelect: 'Ebenenauswahl',
       zoomIn: 'Vergrößern',
       zoomOut: 'Verkleinern',
       brandName: 'Endfield-Atlas',
       termsOfService: 'Nutzungsbedingungen',
+    });
+  });
+
+  it('reads layer controls from the localized UI', () => {
+    const localized = {
+      ...ui,
+      mapControls: { ...ui.mapControls, layerPreview: 'Ebenenvorschau', mainMap: 'Hauptkarte' },
+    };
+    expect(getControlMessages(localized, 'de-DE')).toMatchObject({
+      layerPreview: 'Ebenenvorschau',
+      mainMap: 'Hauptkarte',
+    });
+  });
+
+  it('omits blank or invalid optional labels while keeping available translations', () => {
+    const partial = {
+      ...ui,
+      mapControls: { ...ui.mapControls, layerPreview: '   ', mainMap: 'Hauptkarte' },
+    };
+    expect(getControlMessages(partial, 'de-DE')).toStrictEqual({
+      ...getControlMessages(ui, 'de-DE'),
+      mainMap: 'Hauptkarte',
     });
   });
 

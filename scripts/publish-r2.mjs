@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { historyEntry, latestReleaseHistory } from './release-history.mjs';
+import { historyEntry, releaseHistory } from './release-history.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -123,7 +123,7 @@ async function updateHistory(rebuild = false) {
       const previous = await response.json();
       if (previous.schemaVersion !== 1 || !Array.isArray(previous.versions))
         throw new Error('Invalid published release history');
-      entries = previous.versions;
+      entries = previous.previous ? [...previous.versions, previous.previous] : previous.versions;
     } else if (response.status !== 404) {
       throw new Error(`Could not read published release history (${response.status})`);
     }
@@ -150,7 +150,7 @@ async function updateHistory(rebuild = false) {
   }
   const active = historyEntry(JSON.parse(manifestBytes), plan.releaseId);
   if (!active) throw new Error('The prepared release has no hotfix build');
-  const history = latestReleaseHistory([...entries, active]);
+  const history = releaseHistory(entries, active);
   const bytes = `${JSON.stringify(history)}\n`;
   const filename = 'artifacts/r2/history.json';
   await fs.writeFile(path.join(root, filename), bytes);

@@ -17,6 +17,8 @@ The channel is a small updateable pointer. The schema v1 release manifest select
 
 The Demo reads `/channels/history.json` for the newest generated release of each game version and hotfix pair. Data publication refreshes this index after preflight. `pnpm deploy:data -- --confirm-release <releaseId> --history-only` rebuilds the index from the published manifests.
 
+The optional `previous` entry identifies the preceding snapshot of the current hotfix for comparison.
+
 ## Public Paths
 
 ```text

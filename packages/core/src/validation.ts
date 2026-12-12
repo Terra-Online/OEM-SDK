@@ -1,10 +1,11 @@
 import { invalid } from './errors';
+import { validateAssetPath } from './resources';
 import { OEM_SCHEMA_VERSION } from './types';
 import { decodeOEMBehaviors } from './behavior';
 import type { OEMManifest } from './types';
 
 type RecordValue = Record<string, unknown>;
-const isObject = (value: unknown): value is RecordValue =>
+export const isObject = (value: unknown): value is RecordValue =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 const isPair = (value: unknown): value is [number, number] =>
@@ -22,6 +23,46 @@ export function checkOEMManifestVersion(value: unknown): OEMManifest {
   if (!isObject(value) || value.schemaVersion !== OEM_SCHEMA_VERSION)
     invalid('manifest.schemaVersion', 'Unsupported or invalid OEM manifest');
   return value as unknown as OEMManifest;
+}
+
+export function validateLayerCatalog(
+  value: unknown,
+  subregions?: ReadonlySet<string>,
+): asserts value is NonNullable<OEMManifest['layers']> {
+  if (
+    !isObject(value) ||
+    value.version !== 2 ||
+    !isObject(value.regions) ||
+    !Object.keys(value.regions).length ||
+    !isObject(value.levels)
+  )
+    invalid('manifest.layers', 'Missing or unsupported layer catalog');
+  const { regions, levels } = value;
+  for (const [id, level] of Object.entries(regions)) {
+    if (
+      !id ||
+      (subregions && !subregions.has(id)) ||
+      !isText(level) ||
+      !Object.hasOwn(levels, level) ||
+      !isObject(levels[level]) ||
+      levels[level].subregion !== id
+    )
+      invalid(`manifest.layers.regions.${id}`, 'Invalid default level for subregion');
+  }
+  for (const [level, entry] of Object.entries(levels)) {
+    const path = `manifest.layers.levels.${level}`;
+    if (!level || !isObject(entry) || !isText(entry.subregion) || !Object.hasOwn(regions, entry.subregion))
+      invalid(path, 'Expected a level in a published layer subregion');
+    for (const key of ['metadata', 'terrain', 'landmark']) {
+      const asset = entry[key];
+      if (key === 'landmark' && asset === undefined) continue;
+      if (!isObject(asset) || !isText(asset.sha256))
+        invalid(`${path}.${key}`, 'Expected a layer asset reference');
+      validateAssetPath(asset.path, `${path}.${key}.path`);
+      if (typeof asset.bytes !== 'number' || !Number.isSafeInteger(asset.bytes) || asset.bytes <= 0)
+        invalid(`${path}.${key}.bytes`, 'Invalid layer asset size');
+    }
+  }
 }
 
 /**
@@ -129,6 +170,7 @@ export function validateOEMManifest(value: unknown): OEMManifest {
     if (!isObject(region.locales)) invalid(`${path}.locales`, 'Expected region names');
   }
   if (!ids.has(String(value.defaultRegionId))) invalid('manifest.defaultRegionId', 'Unknown OEM region');
+  if (value.layers !== undefined) validateLayerCatalog(value.layers, allSubregions);
   if (value.behaviors !== undefined) {
     decodeOEMBehaviors([], value.behaviors);
     const catalog = value.behaviors;

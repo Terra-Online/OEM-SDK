@@ -33,6 +33,7 @@ const groupDefinitions = {
   },
   webp: { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' },
   woff2: { contentType: 'font/woff2', cacheControl: 'public, max-age=31536000, immutable' },
+  bin: { contentType: 'application/octet-stream', cacheControl: 'public, max-age=31536000, immutable' },
   text: { contentType: 'text/plain; charset=utf-8', cacheControl: 'public, max-age=31536000, immutable' },
   channel: {
     contentType: 'application/json; charset=utf-8',
