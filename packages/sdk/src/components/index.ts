@@ -47,12 +47,28 @@ export const mountControls = (
     if (expandedPanel && event.target instanceof Node && !expandedPanel.contains(event.target))
       panels.collapseAll();
   };
+  // Center each menu on its trigger until it would cross the widget's clipped edge.
+  const fitPanels = () => {
+    const horizontal = visibility.horizontalSelectors;
+    const bounds = root.getBoundingClientRect();
+    const size = horizontal ? bounds.width : bounds.height;
+    for (const panel of overlay.querySelectorAll<HTMLElement>('.floorPanel, .subregionPanel')) {
+      const owner = panel.parentElement!.getBoundingClientRect();
+      const center = horizontal
+        ? owner.left - bounds.left + owner.width / 2
+        : owner.top - bounds.top + owner.height / 2;
+      const inset = (horizontal ? panel.offsetWidth : panel.offsetHeight) / 2 + 8;
+      const shift = Math.max(inset - center, Math.min(0, size - inset - center));
+      panel.style.translate = horizontal ? `${shift}px` : `0 ${shift}px`;
+    }
+  };
   if (hasSwitches) document.addEventListener('pointerdown', handleOutsidePointer, true);
   const observer =
     !hasSwitches || typeof ResizeObserver === 'undefined'
       ? null
       : new ResizeObserver(() => {
           if (currentState) for (const component of components) component.sync(currentState);
+          fitPanels();
         });
   observer?.observe(root);
 
@@ -90,8 +106,10 @@ export const mountControls = (
 
     return {
       sync(state: OEMWidgetState) {
+        const regionChanged = currentState?.regionId !== state.regionId;
         currentState = state;
         for (const component of components) component.sync(state);
+        if (hasSwitches && regionChanged) fitPanels();
       },
       destroy,
     };

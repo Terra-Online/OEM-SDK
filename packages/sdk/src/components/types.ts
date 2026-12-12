@@ -19,6 +19,11 @@ export interface ControlContext {
   manifest: OEMManifest;
   zoomLocked: boolean;
   horizontalSelectors: boolean;
+  layers?: {
+    active: boolean;
+    supports(regionId: string): boolean;
+    toggle(active: boolean): void;
+  };
   apply(update: OEMWidgetConfig): void;
   zoomTo(zoom: number, options: { animate: boolean }): void;
   panels: Panels;

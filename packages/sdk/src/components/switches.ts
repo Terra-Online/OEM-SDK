@@ -1,11 +1,18 @@
 import { getOEMRegion, getOEMDefaultFloor } from '@opendfieldmap/core';
 import type { OEMRegion, OEMSubregion } from '@opendfieldmap/core';
-import { LAYER_ICON, REGION_ICONS, GENERIC_REGION_ICON } from '../icons';
-import type { OEMFloorId, OEMRegionSelector, OEMWidgetState } from '../types';
+import { LAYER_ICON, SATELLITE_ICON, LAYERS_VIEW_ICON, REGION_ICONS, GENERIC_REGION_ICON } from '../icons';
+import type { OEMRegionSelector, OEMWidgetState } from '../types';
 import { createButton, getMessages, setLabel } from './types';
 import type { Control, ControlContext } from './types';
 
-const FLOOR_ORDER = ['L4', 'L3', 'L2', 'L1', 'M', 'B1', 'B2', 'B3', 'B4'];
+const FLOOR_ORDER = ['L6', 'L5', 'L4', 'L3', 'L2', 'L1', 'M', 'B1', 'B2', 'B3', 'B4'];
+
+const createSwitchIcon = (markup: string): HTMLSpanElement => {
+  const icon = document.createElement('span');
+  icon.className = 'switchIcon';
+  icon.innerHTML = markup;
+  return icon;
+};
 
 /** Creates the nested, keyboard-operable action shape used by Atlos switch items. */
 const createSwitchAction = (className: string): HTMLDivElement => {
@@ -69,11 +76,7 @@ export const createRegionControl = (context: ControlContext): Control & { elemen
     const regionButton = createSwitchAction('switchItem regionEntry');
     regionButton.dataset.region = region.id;
     if (region.subregions.length > 1) bindPersistentPanel(regionButton, context);
-    const icon = document.createElement('span');
-    icon.className = 'switchIcon';
-    const markup = REGION_ICONS[region.id] ?? GENERIC_REGION_ICON;
-    icon.innerHTML = markup;
-    regionButton.append(icon);
+    regionButton.append(createSwitchIcon(REGION_ICONS[region.id] ?? GENERIC_REGION_ICON));
     const selectRegion = () => {
       const target = region.initialView;
       apply({
@@ -170,48 +173,68 @@ export const createRegionControl = (context: ControlContext): Control & { elemen
   };
 };
 
-/** Creates the Atlos LYR control and its floor selection rail. */
+const setPressed = (button: HTMLButtonElement, pressed: boolean): void => {
+  button.classList.toggle('selected', pressed);
+  button.setAttribute('aria-pressed', String(pressed));
+};
+
+/** The layer rail selects a view independently of the current region and subregion. */
 export const createLayerControl = (context: ControlContext): Control & { element: HTMLElement } => {
-  const { manifest, apply } = context;
+  const { manifest, apply, layers } = context;
   const element = document.createElement('div');
   element.className = 'switch layerSwitch';
-  const label = document.createElement('div');
-  label.className = 'switchLabel layerLabel';
-  label.setAttribute('aria-hidden', 'true');
-  const mainButton = createSwitchAction('switchItem');
-  bindPersistentPanel(mainButton, context);
-  const icon = document.createElement('span');
-  icon.className = 'switchIcon';
-  icon.innerHTML = LAYER_ICON;
+  if (!context.horizontalSelectors) {
+    const label = document.createElement('div');
+    label.className = 'switchLabel layerLabel';
+    label.setAttribute('aria-hidden', 'true');
+    element.append(label);
+  }
+
+  const selectPlanar = (floor: string, satellite?: boolean) => {
+    // The host can enqueue a point recenter on exit. The explicit layer choice must win.
+    if (layers?.active) {
+      layers.toggle(false);
+      satellite ??= false;
+    }
+    apply({ floor, satellite });
+  };
+
+  let satelliteActive = false;
+  const satelliteButton = createButton('switchItem satelliteToggle');
+  satelliteButton.append(createSwitchIcon(SATELLITE_ICON));
+  satelliteButton.addEventListener('click', () => selectPlanar('M', !satelliteActive));
+  element.append(satelliteButton);
+
+  let layersButton: HTMLButtonElement | undefined;
+  if (layers) {
+    layersButton = createButton('switchItem layersToggle');
+    layersButton.append(createSwitchIcon(LAYERS_VIEW_ICON));
+    layersButton.addEventListener('click', () => {
+      if (!layers.active) layers.toggle(true);
+    });
+    element.append(layersButton);
+  }
+
+  const floorEntry = document.createElement('div');
+  floorEntry.className = 'floorEntry';
+  bindPersistentPanel(floorEntry, context);
+  const mainButton = createButton('switchItem mainMap');
+  mainButton.append(createSwitchIcon(LAYER_ICON));
   const panel = document.createElement('div');
   panel.className = 'floorPanel';
-  panel.addEventListener('click', (event) => event.stopPropagation());
   const list = document.createElement('div');
   list.className = 'floorList';
   panel.append(list);
-  mainButton.append(icon, panel);
-  if (!context.horizontalSelectors) element.append(label);
-  element.append(mainButton);
-  mainButton.addEventListener('keydown', (event) => {
-    if (event.target !== mainButton || (event.key !== 'Enter' && event.key !== ' ')) return;
-    event.preventDefault();
-    mainButton.click();
-  });
+  floorEntry.append(mainButton);
+  element.append(floorEntry);
   const indicator = document.createElement('div');
   indicator.className = 'switchIndicator';
   const floorButtons = new Map<string, HTMLButtonElement>();
-  const satelliteButton = createButton('selectionItem floorItem');
-  satelliteButton.textContent = 'SAT';
-  satelliteButton.addEventListener('click', () =>
-    apply({ floor: 'M', satellite: !satelliteButton.classList.contains('selected') }),
-  );
-  element.append(satelliteButton);
   let currentRegion = '';
   let currentLocale = '';
   let currentFloor = 'M';
-  mainButton.addEventListener('click', () => {
-    apply({ floor: 'M', satellite: false });
-  });
+  let defaultFloor = 'M';
+  mainButton.addEventListener('click', () => selectPlanar(defaultFloor, false));
 
   return {
     element,
@@ -219,19 +242,26 @@ export const createLayerControl = (context: ControlContext): Control & { element
       const region = getOEMRegion(manifest, state.regionId);
       if (currentRegion !== region.id) {
         currentRegion = region.id;
+        defaultFloor = getOEMDefaultFloor(region);
+        const hasFloors = region.floors.length > 1 || defaultFloor !== 'M';
+        const supportsLayers = layers?.supports(region.id) ?? false;
+        element.hidden = !hasFloors && !region.satellite && !supportsLayers;
+        satelliteButton.hidden = !region.satellite;
+        if (layersButton) layersButton.hidden = !supportsLayers;
+        context.panels.collapse(floorEntry);
         floorButtons.clear();
         list.replaceChildren(indicator);
+        if (hasFloors) floorEntry.append(panel);
+        else panel.remove();
         const floors = [...region.floors].sort(
           (left, right) => FLOOR_ORDER.indexOf(left.id) - FLOOR_ORDER.indexOf(right.id),
         );
-        element.hidden = floors.length <= 1 && !region.satellite;
-        satelliteButton.hidden = !region.satellite;
         for (const floor of floors) {
           const button = createButton('selectionItem floorItem');
           button.textContent = floor.id;
           button.addEventListener('click', () => {
-            context.panels.collapse(mainButton);
-            apply({ floor: floor.id as OEMFloorId, ...(floor.id === 'M' ? { satellite: false } : {}) });
+            context.panels.collapse(floorEntry);
+            selectPlanar(floor.id, floor.id === 'M' ? false : undefined);
           });
           floorButtons.set(floor.id, button);
           list.append(button);
@@ -241,21 +271,18 @@ export const createLayerControl = (context: ControlContext): Control & { element
       if (currentLocale !== state.locale) {
         currentLocale = state.locale;
         const messages = getMessages(manifest, state.locale);
-        setLabel(mainButton, messages.layerSelect);
+        setLabel(mainButton, messages.mainMap ?? messages.layerSelect);
         setLabel(satelliteButton, messages.satellite ?? 'Satellite imagery');
+        if (layersButton) setLabel(layersButton, messages.layerPreview ?? '3D Layers');
         for (const [floorId, button] of floorButtons) setLabel(button, `${messages.layerSelect}: ${floorId}`);
       }
+      const layersActive = layers?.active ?? false;
+      satelliteActive = !layersActive && state.satellite && state.floorId === 'M' && !!region.satellite;
+      setPressed(satelliteButton, satelliteActive);
+      if (layersButton) setPressed(layersButton, layersActive);
+      setPressed(mainButton, !layersActive && !satelliteActive);
       if (currentFloor !== state.floorId) floorButtons.get(currentFloor)?.classList.remove('selected');
       currentFloor = state.floorId;
-      satelliteButton.classList.toggle(
-        'selected',
-        state.satellite && state.floorId === 'M' && !!region.satellite,
-      );
-      satelliteButton.setAttribute(
-        'aria-pressed',
-        String(state.satellite && state.floorId === 'M' && !!region.satellite),
-      );
-      mainButton.classList.toggle('selected', currentFloor !== 'M');
       const selectedButton = floorButtons.get(currentFloor);
       selectedButton?.classList.add('selected');
       if (selectedButton) positionIndicator(indicator, selectedButton);

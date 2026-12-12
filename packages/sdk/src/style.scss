@@ -39,9 +39,22 @@
 }
 
 .mapHost,
+.layersView,
 .controlOverlay {
   position: absolute;
   inset: 0;
+}
+
+.layersView {
+  z-index: 1;
+}
+
+.layersView[hidden],
+.switch[hidden],
+.switchItem[hidden],
+.selectionItem[hidden],
+.scaleControl[hidden] {
+  display: none;
 }
 
 .controlOverlay {
@@ -92,7 +105,8 @@
   position: absolute;
   top: 26%;
   left: 1rem;
-  z-index: 900;
+  // A horizontal floor flyout can extend over the zoom bar on short displays.
+  z-index: 1100;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -113,7 +127,14 @@
   width: max-content;
   max-width: calc(100% - 2rem);
   flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
   transform: translateX(-50%);
+}
+
+/* When the rails wrap, region flyouts open over the layer rail. */
+.regionSwitch {
+  z-index: 2;
 }
 
 .horizontalSelectors .switch {
@@ -129,6 +150,7 @@
   --itemGap: 0.6rem;
   position: relative;
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--itemGap);
   padding: 5px;
@@ -256,6 +278,11 @@
   box-shadow: 0 0 4px rgba($black-0, 0.75);
 }
 
+.layerSwitch .switchItem:focus-visible {
+  outline: 2px solid var(--switchSelected);
+  outline-offset: 2px;
+}
+
 .switchIcon {
   width: 100%;
   height: 100%;
@@ -283,9 +310,7 @@
   pointer-events: none;
 }
 
-.switchItem:hover > .floorPanel,
-.switchItem:hover > .subregionPanel,
-.switchItem.expanded > .floorPanel,
+.floorEntry.expanded > .floorPanel,
 .switchItem.expanded > .subregionPanel {
   pointer-events: auto;
 }
@@ -308,11 +333,21 @@
   will-change: opacity, backdrop-filter;
 }
 
-.switchItem:hover > .floorPanel > .floorList,
-.switchItem:hover > .subregionPanel > .subregionList,
-.switchItem.expanded > .floorPanel > .floorList,
+.floorEntry.expanded > .floorPanel > .floorList,
 .switchItem.expanded > .subregionPanel > .subregionList {
   opacity: 1;
+}
+
+// Touch browsers can keep :hover after the user selects a floor or subregion.
+@media (hover: hover) {
+  .floorEntry:hover > .floorPanel,
+  .switchItem:hover > .subregionPanel {
+    pointer-events: auto;
+  }
+  .floorEntry:hover > .floorPanel > .floorList,
+  .switchItem:hover > .subregionPanel > .subregionList {
+    opacity: 1;
+  }
 }
 
 .floorItem,
@@ -573,6 +608,11 @@
 @container (height < 560px) {
   .switchArea {
     top: 0.65rem;
+  }
+  .switchArea:not(.horizontalSelectors) {
+    max-height: calc(100% - 1.3rem);
+    flex-wrap: wrap;
+    align-items: flex-start;
   }
   .switch {
     --itemSize: 2.25rem;

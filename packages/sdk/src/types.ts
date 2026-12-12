@@ -22,7 +22,8 @@ export type OEMRegionCode = 'VL' | 'WL' | 'DJ' | 'ES';
 export type OEMRegionSelector = OEMRegionId | OEMRegionCode;
 
 /** Floor identifiers currently used by OEM tile sets. */
-export type OEMFloorId = 'M' | 'L1' | 'L2' | 'L3' | 'L4' | 'B1' | 'B2' | 'B3' | 'B4' | (string & {});
+export type OEMFloorId =
+  'M' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'B1' | 'B2' | 'B3' | 'B4' | (string & {});
 
 /** Locales with complete place-name data in the current static release. */
 export type OEMLocale =
@@ -65,9 +66,11 @@ export interface OEMWidgetOptions extends OEMWidgetConfig {
   resources?: OEMResources;
   /** Preloaded manifest for tests or controlled hosts. */
   manifest?: OEMManifest;
+  /** Optional host-rendered 3D view. Confirm requests from the layer rail with setLayersActive. */
+  layersView?: { element: HTMLElement; toggle: (active: boolean) => void };
   /** Whether the Atlos-aligned region and subregion selector is shown. Defaults to true. */
   showRegionSelector?: boolean;
-  /** Whether the Atlos-aligned floor selector is shown. Defaults to true. */
+  /** Whether the layer rail and its floor selector are shown. Defaults to true. */
   showFloorSelector?: boolean;
   /** Places the region and floor selectors in a horizontal rail at the top. Defaults to false. */
   horizontalSelectors?: boolean;
@@ -102,6 +105,8 @@ export interface OEMWidget {
   getControlState(): OEMWidgetControls;
   getResourceState(): OEMResourceStates;
   retry(feature?: OEMFeatureName): Promise<void>;
+  /** Shows the supplied 3D view in a supported region or restores the existing 2D map. */
+  setLayersActive(active: boolean): void;
   setOptions(options: OEMWidgetConfig): Promise<void>;
   setCustomPoints(points: readonly OEMCustomPoint[]): Promise<void>;
   loadCustomPoints(url: string): Promise<void>;

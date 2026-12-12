@@ -1,5 +1,6 @@
 import {
   defaultOEMResources,
+  getOEMRegion,
   invalid,
   OEMError,
   loadOEMManifest,
@@ -16,7 +17,7 @@ import type {
   OEMCommandOptions,
 } from '@opendfieldmap/map';
 import { mountControls } from './components';
-import type { Control } from './components/types';
+import type { Control, ControlContext } from './components/types';
 import { installFonts } from './fonts';
 import { snapshotOEMWidgetConfig, resolveOEMWidgetControls } from './config';
 import type { OEMWidget, OEMWidgetConfig, OEMWidgetEvents, OEMWidgetOptions, OEMWidgetState } from './types';
@@ -32,17 +33,34 @@ const hasMarkers = (state: OEMWidgetState) => state.markerTypes === '*' || state
 class Widget implements OEMWidget {
   destroyed = false;
   private controls: Control;
+  private readonly layers?: ControlContext['layers'];
   private zoomLocked: boolean;
   private unsubscribeState: () => void;
   private unsubscribeDestroy: () => void;
 
   constructor(
     private root: HTMLElement,
+    private mapHost: HTMLElement,
     readonly map: OEM,
     private manifest: OEMManifest,
     private options: OEMWidgetOptions,
     private releaseHost: () => void,
   ) {
+    const { layersView } = options;
+    if (layersView) {
+      layersView.element.hidden = true;
+      layersView.element.classList.add('layersView');
+      root.append(layersView.element);
+      const defaults = manifest.layers?.regions;
+      if (defaults) {
+        this.layers = {
+          active: false,
+          supports: (regionId) =>
+            getOEMRegion(manifest, regionId).subregions.some(({ id }) => Object.hasOwn(defaults, id)),
+          toggle: layersView.toggle,
+        };
+      }
+    }
     this.zoomLocked = map.getState().lockZoom;
     this.controls = this.mount();
     this.controls.sync(map.getState());
@@ -75,6 +93,7 @@ class Widget implements OEMWidget {
       },
       {
         manifest: this.manifest,
+        layers: this.layers,
         zoomLocked: this.zoomLocked,
         apply: (update) => {
           void this.map.update(update).catch((error) => this.report(error));
@@ -88,6 +107,7 @@ class Widget implements OEMWidget {
   private sync = (state: OEMWidgetState): void => {
     if (this.destroyed) return;
     this.root.dataset.theme = state.theme;
+    if (this.layers?.active && !this.layers.supports(state.regionId)) this.showLayers(false);
     if (state.lockZoom !== this.zoomLocked) {
       this.zoomLocked = state.lockZoom;
       this.controls.destroy?.();
@@ -117,6 +137,21 @@ class Widget implements OEMWidget {
   retry(feature?: OEMFeatureName): Promise<void> {
     this.assertAlive();
     return this.map.retry(feature);
+  }
+  private showLayers(active: boolean): void {
+    if (!this.layers || !this.options.layersView) return;
+    this.layers.active = active;
+    this.options.layersView.element.hidden = !active;
+    // Keep Leaflet's viewport measurable during region changes in the 3D view.
+    this.mapHost.style.visibility = active ? 'hidden' : '';
+    this.mapHost.inert = active;
+  }
+  setLayersActive(active: boolean): void {
+    this.assertAlive();
+    if (!this.layers) return;
+    const state = this.map.getState();
+    this.showLayers(active && this.layers.supports(state.regionId));
+    this.controls.sync(state);
   }
   async setOptions(config: OEMWidgetConfig): Promise<void> {
     this.assertAlive();
@@ -220,6 +255,11 @@ export async function createOEMWidget(
   const releaseHost = () => {
     options.signal?.removeEventListener('abort', abort);
     controller.signal.removeEventListener('abort', cancel);
+    const element = options.layersView?.element;
+    if (element?.parentNode === root) {
+      element.remove();
+      element.classList.remove('layersView');
+    }
     root.remove();
     if (mounted.get(host) === token) mounted.delete(host);
   };
@@ -277,7 +317,14 @@ export async function createOEMWidget(
       onError: options.onError,
     });
     controller.signal.throwIfAborted();
-    widget = new Widget(root, core, manifest, { ...options, signal: controller.signal }, releaseHost);
+    widget = new Widget(
+      root,
+      mapHost,
+      core,
+      manifest,
+      { ...options, signal: controller.signal },
+      releaseHost,
+    );
     root.classList.remove('loading');
     options.onReady?.(widget);
     return widget;

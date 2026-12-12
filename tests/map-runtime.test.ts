@@ -45,7 +45,16 @@ const manifest: OEMManifest = {
   releaseId: 'test-release',
   generatedAt: '2026-09-09T00:00:00Z',
   defaultRegionId: 'test',
-  regions: [region],
+  regions: [
+    region,
+    {
+      ...region,
+      id: 'empty',
+      initialView: { ...region.initialView, regionId: 'empty' },
+      subregions: [{ id: 'empty', key: 'empty' }],
+      points: [],
+    },
+  ],
   types: { path: '/marker/1_5_3/test-release/type.json', sha256: 'unused', bytes: 1 },
   pointIndex: { path: '/marker/1_5_3/test-release/point-index.json', sha256: 'unused', bytes: 1 },
   locales: {},
@@ -388,6 +397,22 @@ describe('OEM runtime points', async () => {
     expect(loaded).toEqual(point);
     loaded!.raw.x = 999;
     expect(core.getPoint(point.id)?.raw.x).toBe(point.raw.x);
+  });
+
+  it('keeps filtered points readable until the region changes or points are disabled', async () => {
+    await core.setPointFilter({ types: [] });
+    await core.setFeatures({ points: true });
+    expect(core.getPoint(point.id)).toEqual(point);
+
+    const onRegionChange = vi.fn(() => core.getPoint(point.id));
+    core.on('regionchange', onRegionChange);
+    await core.setRegion('empty');
+    expect(onRegionChange).toHaveReturnedWith(undefined);
+
+    await core.setRegion(region.id);
+    expect(core.getPoint(point.id)).toEqual(point);
+    await core.setFeatures({ points: false });
+    expect(core.getPoint(point.id)).toBeUndefined();
   });
 
   it('keeps the map alive when an optional feature payload is unavailable', async () => {

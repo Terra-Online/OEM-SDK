@@ -74,12 +74,12 @@ export const validateConfig = (config: OEMMapConfig): void => {
 
 export const cloneConfig = (input: OEMMapConfig): OEMMapConfig => {
   const config = flattenOEMMapConfig(input);
-  return {
-    ...config,
-    markerTypes: Array.isArray(config.markerTypes) ? [...config.markerTypes] : config.markerTypes,
-    customPoints: config.customPoints?.map((point) => ({ ...point, position: { ...point.position } })),
-    center: config.center ? { ...config.center } : config.center,
-  };
+  // An absent URL key must not overwrite an existing value when the patch is spread.
+  if (Array.isArray(config.markerTypes)) config.markerTypes = [...config.markerTypes];
+  if (config.customPoints)
+    config.customPoints = config.customPoints.map((point) => ({ ...point, position: { ...point.position } }));
+  if (config.center) config.center = { ...config.center };
+  return config;
 };
 
 export const resolveRegionId = (manifest: OEMManifest, value?: string): string => {

@@ -119,6 +119,7 @@ export const createScaleControl = (context: ControlContext): Control & { element
   return {
     element,
     sync(state: OEMWidgetState) {
+      element.hidden = !!context.layers?.active;
       currentState = state;
       targetZoom = state.zoom;
       const region = getOEMRegion(manifest, state.regionId);

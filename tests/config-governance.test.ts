@@ -36,6 +36,11 @@ it('shares grouped precedence, replacement, null and semantic diff rules', () =>
 it('keeps legacy URL resets while providing an omitted-key-preserving patch', () => {
   expect(parseOEMUrlState('?z=2').subregion).toBeNull();
   expect(parseOEMUrlPatch('?z=2').subregion).toBeUndefined();
+  const defaults = { center: { x: 25, z: -5 }, markerTypes: ['crate_i'], customPoints: [] };
+  expect({ ...defaults, ...parseOEMUrlPatch('?satellite=1') }).toStrictEqual({
+    ...defaults,
+    satellite: true,
+  });
   expect(parseOEMUrlPatch('?theme=dark&lockZoom=1&showScaleBar=0')).toMatchObject({
     theme: 'dark',
     lockZoom: true,

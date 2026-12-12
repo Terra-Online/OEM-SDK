@@ -28,6 +28,21 @@ const manifest = () => {
   ];
   return value;
 };
+const layeredManifest = () => {
+  const value = manifest();
+  value.layers = {
+    version: 2,
+    regions: { VL_2: 'second' },
+    levels: {
+      second: {
+        subregion: 'VL_2',
+        metadata: { path: '/level.json', sha256: 'hash', bytes: 2 },
+        terrain: { path: '/terrain.bin', sha256: 'hash', bytes: 4 },
+      },
+    },
+  };
+  return value;
+};
 beforeEach(() => {
   host = document.createElement('div');
   host.style.height = '480px';
@@ -56,6 +71,154 @@ describe('Widget uses the shared behavior API', () => {
     widget = await createOEMWidget(host, { manifest: manifest(), horizontalSelectors: true });
     expect(host.querySelector('.switchArea.horizontalSelectors')).not.toBeNull();
     expect(host.querySelector('.switchLabel')).toBeNull();
+  });
+  it('requires both a host view and a layer catalog for the Layers toggle', async () => {
+    widget = await createOEMWidget(host, { manifest: layeredManifest(), labels: false });
+    expect(host.querySelector('.layersToggle')).toBeNull();
+    widget.destroy();
+    const element = document.createElement('div');
+    widget = await createOEMWidget(host, {
+      manifest: manifest(),
+      labels: false,
+      layersView: { element, toggle: vi.fn() },
+    });
+    widget.setLayersActive(true);
+    expect(host.querySelector('.layersToggle')).toBeNull();
+    expect(element.hidden).toBe(true);
+  });
+  it('keeps the Atlos mode order and selection independent of the region rail in both views', async () => {
+    const element = document.createElement('div');
+    const toggle = vi.fn();
+    const data = layeredManifest();
+    data.regions[0].satellite = { id: 'M', tileTemplate: '/satellite/{z}/{x}/{y}.webp', coverage: {} };
+    data.controls['zh-CN'] = {
+      ...data.controls['en-US'],
+      satellite: '卫星模式',
+      layerPreview: '图层预览',
+      mainMap: '主地图',
+    };
+    widget = await createOEMWidget(host, {
+      manifest: data,
+      labels: false,
+      floor: 'B1',
+      satellite: true,
+      layersView: { element, toggle },
+    });
+    const modes = () => [
+      ...host.querySelectorAll<HTMLButtonElement>('.layerSwitch .switchItem:not([hidden])'),
+    ];
+    const pressed = () => modes().filter((mode) => mode.getAttribute('aria-pressed') === 'true');
+    const map = host.querySelector<HTMLElement>('.mapHost')!;
+    expect(map.nextElementSibling).toBe(element);
+    expect(element.nextElementSibling).toBe(host.querySelector('.controlOverlay'));
+    expect(host.querySelector('.regionSwitch .switchItem:not(.regionEntry)')).toBeNull();
+    expect(modes().map((mode) => mode.title)).toEqual(['Satellite imagery', '3D Layers', 'Layer']);
+    expect(pressed()).toEqual([modes()[2]]);
+    modes()[1].click();
+    expect(toggle).toHaveBeenCalledWith(true);
+    expect(element.hidden).toBe(true);
+    expect(pressed()).toEqual([modes()[2]]);
+
+    widget.setLayersActive(true);
+    expect(element.hidden).toBe(false);
+    expect(map.inert).toBe(true);
+    expect(map.style.visibility).toBe('hidden');
+    expect(host.querySelector('.scaleControl[hidden]')).not.toBeNull();
+    expect(host.querySelector('.layerSwitch:not([hidden])')).not.toBeNull();
+    await widget.setOptions({ horizontalSelectors: true, locale: 'zh-CN' });
+    expect(modes().map((mode) => mode.getAttribute('aria-label'))).toEqual([
+      '卫星模式',
+      '图层预览',
+      '主地图',
+    ]);
+    expect(pressed()).toEqual([modes()[1]]);
+    expect(modes()[1].classList.contains('selected')).toBe(true);
+    expect(host.querySelector('.regionEntry.selected [data-subregion="VL_2"]')).not.toBeNull();
+    modes()[1].click();
+    expect(toggle.mock.calls).toEqual([[true]]);
+
+    widget.setLayersActive(false);
+    expect(map.inert).toBe(false);
+    expect(map.style.visibility).toBe('');
+    expect(element.hidden).toBe(true);
+    expect(host.querySelector('.layerSwitch:not([hidden]) .floorItem.selected')?.textContent).toBe('B1');
+    expect(host.querySelector('.scaleControl:not([hidden])')).not.toBeNull();
+    expect(pressed()).toEqual([modes()[2]]);
+    await widget.map.setFloor('M');
+    expect(pressed()).toEqual([modes()[0]]);
+    modes()[0].click();
+    await vi.waitFor(() => expect(widget!.getState().satellite).toBe(false));
+    expect(pressed()).toEqual([modes()[2]]);
+  });
+  it('applies planar choices after the host recenters on exit from Layers', async () => {
+    const data = layeredManifest();
+    data.regions[0].satellite = { id: 'M', tileTemplate: '/satellite/{z}/{x}/{y}.webp', coverage: {} };
+    const center = { x: 1200, z: 1400 };
+    let recenter = { floor: 'M', satellite: false, center };
+    const toggle = vi.fn((active: boolean) => {
+      widget!.setLayersActive(active);
+      if (!active) void widget!.setOptions(recenter);
+    });
+    widget = await createOEMWidget(host, {
+      manifest: data,
+      labels: false,
+      satellite: true,
+      layersView: { element: document.createElement('div'), toggle },
+    });
+    const choose = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!.click();
+    choose('.layersToggle');
+    choose('.satelliteToggle');
+    await vi.waitFor(() =>
+      expect(widget!.getState()).toMatchObject({ floorId: 'M', satellite: true, center }),
+    );
+    recenter = { ...recenter, satellite: true };
+    choose('.layersToggle');
+    choose('.floorItem[title="Layer: B1"]');
+    await vi.waitFor(() => expect(widget!.getState()).toMatchObject({ floorId: 'B1', satellite: false }));
+    recenter = { ...recenter, floor: 'B1' };
+    choose('.layersToggle');
+    choose('.mainMap');
+    await vi.waitFor(() => expect(widget!.getState()).toMatchObject({ floorId: 'M', satellite: false }));
+    expect(toggle.mock.calls).toEqual([[true], [false], [true], [false], [true], [false]]);
+  });
+  it('offers Layers without a region selector, satellite imagery or additional floors', async () => {
+    const data = layeredManifest();
+    data.regions[0].floors = data.regions[0].floors.slice(0, 1);
+    widget = await createOEMWidget(host, {
+      manifest: data,
+      labels: false,
+      showRegionSelector: false,
+      layersView: { element: document.createElement('div'), toggle: vi.fn() },
+    });
+    expect(host.querySelector('.regionSwitch')).toBeNull();
+    expect(host.querySelector('.layerSwitch:not([hidden]) .layersToggle:not([hidden])')).not.toBeNull();
+    expect(host.querySelector('.layerSwitch .satelliteToggle:not([hidden]), .floorPanel')).toBeNull();
+    await widget.setOptions({ showRegionSelector: true, showFloorSelector: false });
+    expect(host.querySelector('.regionSwitch')).not.toBeNull();
+    expect(host.querySelector('.layerSwitch, .layersToggle')).toBeNull();
+  });
+  it('returns to 2D when the region rail selects a region without layers', async () => {
+    const data = layeredManifest();
+    const other = structuredClone(data.regions[0]);
+    other.id = other.initialView.regionId = 'Other';
+    other.subregions = [];
+    data.regions.push(other);
+    const element = document.createElement('div');
+    widget = await createOEMWidget(host, {
+      manifest: data,
+      labels: false,
+      layersView: { element, toggle: vi.fn() },
+    });
+    widget.setLayersActive(true);
+    host.querySelector<HTMLButtonElement>('[data-subregion="VL_2"]')!.click();
+    await vi.waitFor(() => expect(widget!.getState().subregionId).toBe('VL_2'));
+    expect(element.hidden).toBe(false);
+    host.querySelector<HTMLElement>('[data-region="Other"]')!.click();
+    await vi.waitFor(() => expect(widget!.getState().regionId).toBe('Other'));
+    expect(element.hidden).toBe(true);
+    expect(host.querySelector('.layersToggle[hidden]')).not.toBeNull();
+    await widget.map.setRegion('Valley_4');
+    expect(host.querySelector('.layersToggle:not([hidden])')?.getAttribute('aria-pressed')).toBe('false');
   });
   it('hides controls independently', async () => {
     widget = await createOEMWidget(host, {
@@ -179,11 +342,11 @@ describe('Widget uses the shared behavior API', () => {
       return event;
     };
     const region = host.querySelector<HTMLElement>('.regionEntry')!;
-    const floor = host.querySelector<HTMLElement>('.layerSwitch .switchItem')!;
+    const floor = host.querySelector<HTMLElement>('.layerSwitch .mainMap')!;
     region.dispatchEvent(touch());
     expect(region.classList.contains('expanded')).toBe(true);
     floor.dispatchEvent(touch());
-    expect(floor.classList.contains('expanded')).toBe(true);
+    expect(floor.closest('.expanded')?.querySelector('.floorPanel')).toBeTruthy();
     expect(region.classList.contains('expanded')).toBe(false);
   });
   it('does not report cancelled control commands after destruction', async () => {

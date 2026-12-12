@@ -157,7 +157,7 @@ export class OEM implements OEMContract {
   private pointClusters = new Map<string, CanvasClusterGroup>();
   private labelsLayer = L.layerGroup();
   private boundariesLayer = L.layerGroup();
-  private points: OEMPoint[] = [];
+  private readonly points = new Map<string, OEMPoint>();
   private customPoints = new Map<string, OEMCustomPoint>();
   private customInteractionEnabled = false;
   private customMarkers = new Map<
@@ -693,7 +693,7 @@ export class OEM implements OEMContract {
     this.resetBehavior();
     this.cancelRequests();
     this.region = region;
-    this.points = [];
+    this.points.clear();
     this.labels = [];
     this.visibleLabelType = undefined;
     this.clearPointLayers();
@@ -820,7 +820,7 @@ export class OEM implements OEMContract {
 
   private clearFeature(feature: OEMFeatureName): void {
     if (feature === 'points') {
-      this.points = [];
+      this.points.clear();
       this.clearPointLayers();
     } else if (feature === 'labels') {
       this.labels = [];
@@ -956,7 +956,7 @@ export class OEM implements OEMContract {
     this.assertAlive();
     const id = pointId.trim();
     if (!id) throw new Error('Point ID must not be empty');
-    const point = this.points.find((entry) => entry.id === id);
+    const point = this.points.get(id);
     return point ? clonePoint(point) : undefined;
   }
 
@@ -1161,8 +1161,10 @@ export class OEM implements OEMContract {
             : read<Record<string, OEMPointType>>(this.manifest.types),
         ]);
         if (request.signal.aborted) return;
-        const points = groups.flat();
-        this.points = points;
+        this.points.clear();
+        for (const group of groups) {
+          for (const point of group) this.points.set(point.id, point);
+        }
         this.types = types;
         this.renderPoints();
       } else if (feature === 'labels') {
@@ -1417,7 +1419,7 @@ export class OEM implements OEMContract {
         remove.set(entry.group, batch);
       } else this.pointsLayer.removeLayer(entry.marker);
     };
-    for (const point of this.points) {
+    for (const point of this.points.values()) {
       if (types && !types.has(point.type)) continue;
       if (subregions && !subregions.has(point.subregionId)) continue;
       if (this.filter.floorOnly && point.position.floorId !== this.floorId) continue;
@@ -1741,7 +1743,7 @@ export class OEM implements OEMContract {
     this.root.removeEventListener('pointerout', this.hoverPoint);
     this.root.removeEventListener('keydown', this.keyPoint, true);
     this.root.remove();
-    this.points = [];
+    this.points.clear();
     this.customPoints.clear();
     this.customMarkers.clear();
     this.markerShells.clear();
