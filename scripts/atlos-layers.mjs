@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  mapToGameXZPosition,
   layerRegionKey,
   parseLayerJson,
   prepareLayerGeometry,
@@ -15,6 +16,49 @@ const directory = 'apps/layers/public/regions';
 const releaseScript = 'apps/layers/scripts/release/asset-version.mjs';
 const size = ({ positions, indices, indexType }) => ({ positions, indices, indexType });
 const binaryName = (stem, hash) => `${stem}-${hash.slice(0, 12)}.bin`;
+
+// These map annotations use the dungeon entrance, not the ID or spawn point
+// of the enemy inside. Match the entrance IDs from scene2mark/allocateToFlat.
+const entrances = new Map([
+  ['23300000261', ['map02_lv003', '', 23300000389]],
+  ['68000000002', ['indie_dg005', '_sub_bossrush_entry', 25600200002]],
+  ['68000000003', ['map02_lv006', '_sub_04', 25000070344]],
+  ['68000000004', ['map02_lv008', '_sub_sub01', 23100010681]],
+  ['68000000005', ['map02_lv008', '_sub_sub01', 23100010682]],
+  ['68000000006', ['map02_lv009', '_sub_world_energypoint', 36100220008]],
+  ['68000000007', ['map02_lv010', '', 37900000012]],
+]);
+
+export async function dungeonAnchors(points, region, readGame) {
+  const anchors = new Map();
+  const files = new Map();
+  for (const point of points) {
+    const entry = entrances.get(point.id);
+    if (!entry) continue;
+    const [level, suffix, entranceId] = entry;
+    const path = `Json/LevelData/${level}/${level}_lv_data${suffix}.json`;
+    if (!files.has(path)) files.set(path, await readGame(path));
+    const scene = files.get(path);
+    const entrance = scene.interactives.find((item) => item.levelLogicId === entranceId);
+    if (scene.sceneId !== level || !entrance?.entityDataIdKey.startsWith('int_system_dungeon_entry'))
+      throw new Error(`Missing dungeon entrance ${entranceId} for ${point.id}`);
+    const { x, y, z } = entrance.position;
+    const map = mapToGameXZPosition(
+      { regionId: region.id, subregionId: point.subregId, x: point.x, z: point.z },
+      region,
+    );
+    // Marker shards round to four decimals and Layers to three. All seven
+    // entrances are on the main floor. Reject moved or re-tiered markers.
+    if (
+      point.tier !== 0 ||
+      ![x, y, z].every(Number.isFinite) ||
+      Math.hypot(map.x - x, point.y - y, map.z - z) > 0.001
+    )
+      throw new Error(`Dungeon anchor mismatch for ${point.id}`);
+    anchors.set(point.id, { level, position: [x, y, z].map((v) => Math.round(v * 1000) / 1000) });
+  }
+  return anchors;
+}
 
 // Only the catalog has asset paths. Metadata remains independent of the release ID.
 function projectLevel(
@@ -87,6 +131,7 @@ export async function exportAtlosLayers({
   pointSubregions,
   regions,
   plainRubyText,
+  dungeonPoints = new Map(),
 }) {
   const read = async (relative) => {
     const bytes = await readFile(join(source, relative));
@@ -116,11 +161,17 @@ export async function exportAtlosLayers({
   for (const [file, manifest] of manifests) {
     const data = projectLevel(manifest, pointSubregions, plainRubyText);
     const { level, subregion, landmark } = data;
+    for (const [id, anchor] of dungeonPoints) {
+      if (level === anchor.level) data.points[id] = { position: anchor.position, floor: 0 };
+    }
     validateLevel(data, level, manifest, state);
     const terrain = await geometry(level, manifest.binary, data.batches);
     const entry = { subregion, metadata: await versionedObject('map', `layers/${file}`, data), terrain };
     if (landmark) entry.landmark = await geometry(`${level}-landmarks`, manifest.landmark.binary, landmark);
     levels[level] = entry;
+  }
+  for (const [id, { level }] of dungeonPoints) {
+    if (!levels[level] || !state.anchors.has(id)) throw new Error(`Missing dungeon level ${level} for ${id}`);
   }
   const layers = { version: 2, regions: defaults, levels };
   validateCatalog(layers);

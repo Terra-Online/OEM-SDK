@@ -8,7 +8,7 @@ import { getControlMessages } from './atlos-controls.mjs';
 import { gameToOEMPosition } from './core-codec.mjs';
 import { exportAtlosBehaviors } from './atlos-behaviors.mjs';
 import { validateAtlosCoverage } from './atlos-coverage.mjs';
-import { exportAtlosLayers } from './atlos-layers.mjs';
+import { dungeonAnchors, exportAtlosLayers } from './atlos-layers.mjs';
 import { withMarkerMessages } from './atlos-marker-messages.mjs';
 import { validateAtlosWalls } from './atlos-supplements.mjs';
 
@@ -508,6 +508,7 @@ const normalizePointType = (point) => {
   throw new Error(`Unmapped marker type ${JSON.stringify(sourceType)} for point ${point.id}`);
 };
 const pointSubregions = new Map();
+const dungeonPoints = new Map();
 const stats = {};
 const pointIndex = {};
 const regions = [];
@@ -613,6 +614,10 @@ for (const [id, config] of Object.entries(regionSource)) {
       };
     });
     const corrected = applyMarkerOverrides(normalized, overrides, { subregionId });
+    if (id === 'Wuling' && args.includes('--include-layers')) {
+      for (const [key, anchor] of await dungeonAnchors(corrected, region, readAKEData))
+        dungeonPoints.set(key, anchor);
+    }
     const points = corrected.flatMap((point) => {
       if (!point.id || pointSubregions.has(point.id))
         throw new Error(`Duplicate/invalid point ID: ${point.id}`);
@@ -782,7 +787,15 @@ const pointIndexRef = await versionedObject('marker', 'point-index.json', pointI
 const typeRef = await versionedObject('marker', 'type.json', types);
 const behaviors = await exportAtlosBehaviors({ read, versionedObject, icon, regions });
 const layers = args.includes('--include-layers')
-  ? await exportAtlosLayers({ source, sourceFiles, versionedObject, pointSubregions, regions, plainRubyText })
+  ? await exportAtlosLayers({
+      source,
+      sourceFiles,
+      versionedObject,
+      pointSubregions,
+      regions,
+      plainRubyText,
+      dungeonPoints,
+    })
   : undefined;
 const releaseId = `atlos-${sha256(JSON.stringify({ schemaVersion: SCHEMA_VERSION, gameVersion, gameBuild, regions, types: typeRef, pointIndex: pointIndexRef, behaviors, layers, locales, controls, fonts, fontLicense, fontLicenses, tileContentHash })).slice(0, 7)}`;
 const placeholderPathSegment = `/${gameVersion}/${releasePlaceholder}/`;

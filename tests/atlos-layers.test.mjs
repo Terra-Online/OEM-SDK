@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, it, vi } from 'vitest';
-import { exportAtlosLayers, validateAtlosLayers } from '../scripts/atlos-layers.mjs';
+import { dungeonAnchors, exportAtlosLayers, validateAtlosLayers } from '../scripts/atlos-layers.mjs';
 
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }));
 
@@ -23,6 +23,22 @@ const pointSubregions = new Map([
   ['12', subregion],
 ]);
 const anchor = { position: [-3, 18.25, 12], floor: 0 };
+it('resolves the Wuling interior entrance and rejects stale marker coordinates', async () => {
+  const point = { id: '68000000002', subregId: subregion, x: -3, y: 18.25, z: 12, tier: 0 };
+  const read = async () => ({
+    sceneId: interior,
+    interactives: [
+      {
+        levelLogicId: 25600200002,
+        entityDataIdKey: 'int_system_dungeon_entry',
+        position: { x: -3, y: 18.25001, z: 12 },
+      },
+    ],
+  });
+  const result = await dungeonAnchors([point], regions[1], read);
+  expect(result.get(point.id)).toEqual({ level: interior, position: anchor.position });
+  await expect(dungeonAnchors([{ ...point, y: 19 }], regions[1], read)).rejects.toThrow(/mismatch/);
+});
 const size = { positions: 9, indices: 3, indexType: 'u16' };
 const triangle = Buffer.concat([
   Buffer.from(new Float32Array([0, 0, 0, 0, 1, 0, 1, 0, 0]).buffer),
