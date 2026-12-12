@@ -46,7 +46,7 @@ export function createDemoCustomPointsPanel(
 ): DemoCustomPointsPanel {
   const element = document.createElement('details');
   element.className = 'demoPanel demoCustomPointsPanel';
-  element.open = window.matchMedia('(min-width: 720px)').matches;
+  element.open = window.matchMedia('(min-width: 900px) and (min-height: 720px)').matches;
 
   const summary = document.createElement('summary');
   summary.className = 'demoPanelSummary';

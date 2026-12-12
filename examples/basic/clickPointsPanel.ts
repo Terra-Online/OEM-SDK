@@ -20,7 +20,7 @@ export function createDemoClickPointsPanel(
 ): DemoClickPointsPanel {
   const element = document.createElement('details');
   element.className = 'demoPanel demoClickPointsPanel';
-  element.open = window.matchMedia('(min-width: 720px)').matches;
+  element.open = window.matchMedia('(min-width: 900px) and (min-height: 560px)').matches;
 
   const summary = document.createElement('summary');
   summary.className = 'demoPanelSummary';

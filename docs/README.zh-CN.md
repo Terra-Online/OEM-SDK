@@ -21,6 +21,7 @@
 ## 提供能力
 
 - **交互式地图渲染**，支持点位、标签、边界、区域、楼层、聚合、主题和可配置控件。
+- **可选的 [3D Layers](api.zh-CN.md#layers)**。创建 Widget 时通过 `layersView` 传入自行渲染的 3D 视图，即可在有场景数据的区域使用。现有集成仍默认显示 2D 地图。
 - **框架无关的集成方式**，并提供一流的 React 支持。
 - **带版本的地图源和数据集**，覆盖当前及历史游戏版本。
 - **本地化支持**，可在所支持的语言中构建地图内容。
@@ -113,6 +114,23 @@ pnpm update:release      # 使用同一批次发布数据并部署匹配的 Page
 ```
 
 Demo 构建仅包含应用本身，不会打包地图瓦片或数据。
+
+### 在本地检查 [Layers](api.zh-CN.md#layers)
+
+请使用包含瓦片、字体和已生成的 Layers 资源的完整 Atlos 工作区。将 `<snapshot-root>` 替换为包含 `Json/MapConfig` 和 `Json/LevelConfig` 的目录，将 `X.Y.Z` 和 `N-M` 替换为该快照对应的游戏版本和构建号。
+
+```bash
+export OEM_GAME_DATA_ROOT='<snapshot-root>'
+pnpm export:atlos --candidate --include-layers --game-version=X.Y.Z --game-build=N-M
+pnpm validate:export --candidate
+pnpm exec vite --host 127.0.0.1 --mode candidate
+```
+
+在 Vite 显示的地址下打开 `/demo/`，保留初始选中的版本。候选模式从 `artifacts/candidate/public` 读取资源，不会修改已准备好的发布内容或发布数据。
+
+在 **RGN** 中选择区域或子区域，然后点击 **LYR** 中的 **Layers** 图标打开对应的 3D 场景。在 **LYR** 中选择主图或卫星图（如有）即可返回 2D 地图。已发布点位在 2D 地图中保留原有链接。
+
+原 Demo 的 **Widget Config** 中，**Map**、**Satellite imagery** 和 **3D Preview** 只能选一个，与 **LYR** 同步。用 **Version** 切换历史数据，若目标版本没有所选区域或楼层，会回到可用主图。
 
 ## 链接
 

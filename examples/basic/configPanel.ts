@@ -35,6 +35,7 @@ export interface DemoVersionOption {
 }
 
 interface DemoConfigPanelCallbacks {
+  selectView(view: 'map' | 'satellite' | 'layers'): void;
   update(config: OEMWidgetConfig): void;
   configure(config: Partial<DemoCreationConfig>): void;
   selectVersion?(id: string): void;
@@ -44,6 +45,7 @@ interface DemoConfigPanelCallbacks {
 /** Host-side controller used to keep the Demo form synchronized with the Widget. */
 export interface DemoConfigPanel {
   element: HTMLDetailsElement;
+  setPreview(active: boolean): void;
   setBusy(busy: boolean): void;
   sync(
     state: OEMWidgetState,
@@ -366,8 +368,8 @@ export function createDemoConfigPanel(
   versions?: { selected: string; options: readonly DemoVersionOption[] },
 ): DemoConfigPanel {
   const element = document.createElement('details');
-  element.className = 'demoPanel';
-  element.open = window.matchMedia('(min-width: 720px)').matches;
+  element.className = 'demoPanel demoConfigPanel';
+  element.open = window.matchMedia('(min-width: 900px) and (min-height: 560px)').matches;
 
   const summary = document.createElement('summary');
   summary.className = 'demoPanelSummary';
@@ -458,13 +460,15 @@ export function createDemoConfigPanel(
 
   const view = createSection('View');
   view.fieldset.classList.add('demoViewSection');
+  const versionField = versionSelect && createField('Version', versionSelect);
+  versionField?.classList.add('demoVersion');
   view.content.append(
     createField('Region', regionSelect),
     createField('Subregion', subregionSelect),
     createField('Floor', floorSelect),
     createField('Language', localeSelect),
     createField('Theme', themeSelect),
-    ...(versionSelect ? [createField('Version', versionSelect)] : []),
+    ...(versionField ? [versionField] : []),
     createField('Zoom', zoomWrap, true),
     createField('Center', center, true),
   );
@@ -536,6 +540,31 @@ export function createDemoConfigPanel(
   const markerField = createField('Marker types', markerPicker, true);
 
   const satellite = createToggle('Satellite imagery');
+  const mainMap = createToggle('Map');
+  const preview = createToggle('3D Preview');
+  const views = document.createElement('div');
+  views.className = 'demoSegments demoViews';
+  views.setAttribute('role', 'radiogroup');
+  views.setAttribute('aria-label', 'Map view');
+  let previewActive = false;
+  if (manifest.layers) {
+    for (const [view, option] of [
+      ['map', mainMap],
+      ['satellite', satellite],
+      ['layers', preview],
+    ] as const) {
+      option.field.className = '';
+      option.input.type = 'radio';
+      option.input.name = 'demoView';
+      option.input.value = view;
+      option.input.addEventListener('change', () => callbacks.selectView(view));
+      views.append(option.field);
+    }
+  } else {
+    satellite.input.addEventListener('change', () =>
+      callbacks.update({ satellite: satellite.input.checked, floor: 'M' }),
+    );
+  }
   const labels = createToggle('Place names');
   labels.field.classList.add('demoPlaceNamesField');
   const boundaries = createToggle('Boundaries');
@@ -571,7 +600,7 @@ export function createDemoConfigPanel(
   content.content.append(
     createField('Marker data', markerMode, true),
     markerField,
-    satellite.field,
+    manifest.layers ? views : satellite.field,
     labels.field,
     clustering.field,
     boundaryControls,
@@ -705,6 +734,17 @@ export function createDemoConfigPanel(
     zoomInput.max = String(region.maxZoom);
   };
 
+  let canPreview = false;
+  let canUseSatellite = false;
+  let satelliteActive = false;
+  const syncView = () => {
+    mainMap.input.checked = !previewActive && !satelliteActive;
+    satellite.input.checked = !previewActive && satelliteActive;
+    preview.input.checked = previewActive;
+    const busy = element.classList.contains('busy');
+    satellite.input.disabled = busy || !canUseSatellite;
+    preview.input.disabled = busy || !canPreview;
+  };
   const sync = (
     state: OEMWidgetState,
     creation: DemoCreationConfig,
@@ -735,8 +775,12 @@ export function createDemoConfigPanel(
     if (selectedTypes.length) syncMarkerPicker(selectedTypes);
     else markerSelection.textContent = state.markerTypes === '*' ? 'All types' : 'No types selected';
 
-    satellite.input.checked = state.satellite;
-    satellite.input.disabled = !manifest.regions.find((region) => region.id === state.regionId)?.satellite;
+    const region = manifest.regions.find((entry) => entry.id === state.regionId)!;
+    canUseSatellite = !!region.satellite;
+    canPreview =
+      creation.showFloorSelector && region.subregions.some(({ id }) => !!manifest.layers?.regions[id]);
+    satelliteActive = state.satellite && state.floorId === 'M' && canUseSatellite;
+    syncView();
     labels.input.checked = state.labels;
     boundaries.input.checked = state.boundaries;
     boundarySources.get(state.boundarySource)!.checked = true;
@@ -813,9 +857,6 @@ export function createDemoConfigPanel(
       selected.length === 1 ? '1 type selected' : `${selected.length} types selected`;
     callbacks.update({ markerTypes: selected.length ? selected : false });
   });
-  satellite.input.addEventListener('change', () =>
-    callbacks.update({ satellite: satellite.input.checked, floor: 'M' }),
-  );
   labels.input.addEventListener('change', () => callbacks.update({ labels: labels.input.checked }));
   boundaries.input.addEventListener('change', () => {
     const enabled = boundaries.input.checked;
@@ -868,6 +909,10 @@ export function createDemoConfigPanel(
 
   return {
     element,
+    setPreview(active) {
+      previewActive = active;
+      syncView();
+    },
     setBusy(busy) {
       element.classList.toggle('busy', busy);
       element.setAttribute('aria-busy', String(busy));
@@ -877,10 +922,9 @@ export function createDemoConfigPanel(
         control.disabled =
           busy ||
           (boundarySource.contains(control) && !boundaries.input.checked) ||
-          (control === satellite.input &&
-            !manifest.regions.find((region) => region.id === regionSelect.value)?.satellite) ||
-          ((control === markerTrigger || markerInputs.has(control.value)) && !markerPickerEnabled);
+          (markerPicker.contains(control) && !markerPickerEnabled);
       }
+      syncView();
     },
     sync,
     destroy() {

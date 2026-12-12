@@ -26,6 +26,7 @@ The interactive demo is available at [sdk.opendfieldmap.org/demo](https://sdk.op
 ## What it provides
 
 - **Interactive map rendering** with markers, labels, boundaries, regions, floors, clustering, themes, and configurable controls.
+- **Optional [3D Layers](docs/api.md#layers)** for regions with scene data. Pass your own 3D view as `layersView` when creating the Widget. Existing integrations stay in 2D.
 - **Host-defined overlays** with runtime custom points, click-to-add markers, indexed single-point lookup, and game/map horizontal coordinate conversion.
 - **Framework-neutral integration** with first-class React support.
 - **Versioned map sources and datasets**, covering both current and historical game releases.
@@ -119,6 +120,23 @@ pnpm update:demo    # rebuild only the demo; never changes manifest/channel
 pnpm update:release # same batch, then publish data and deploy the matching Pages artifact
 ```
 The demo build is application-only; it does not bundle map tiles or data.
+
+### Review [Layers](docs/api.md#layers) locally
+
+Use a complete Atlos checkout with tiles, fonts and generated Layers assets. Replace `<snapshot-root>` with the directory containing `Json/MapConfig` and `Json/LevelConfig`, and `X.Y.Z` and `N-M` with that snapshot’s game version and build.
+
+```bash
+export OEM_GAME_DATA_ROOT='<snapshot-root>'
+pnpm export:atlos --candidate --include-layers --game-version=X.Y.Z --game-build=N-M
+pnpm validate:export --candidate
+pnpm exec vite --host 127.0.0.1 --mode candidate
+```
+
+Open `/demo/` on the Vite URL and keep the initial version selected. Candidate mode serves `artifacts/candidate/public` without changing the prepared release or publishing data.
+
+Choose a region or subregion in **RGN**. Select the **Layers** icon in **LYR** to open the corresponding 3D scene. To return to 2D, choose the main map or satellite imagery (where available) in **LYR**. Published markers keep their usual 2D links.
+
+Use **Map**, **Satellite imagery**, or **3D Preview** in Widget Config to switch views. The three options are mutually exclusive and follow **LYR**. **Version** switches between published data snapshots, using the main map if the chosen area or floor is unavailable.
 
 ## Links
 

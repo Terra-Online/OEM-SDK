@@ -21,6 +21,7 @@ Open Endfield Map SDK 系面向《明日方舟：終末地》Wiki、資料庫及
 ## 提供能力
 
 - **互動式地圖渲染**，支援點位、標籤、邊界、區域、樓層、聚合、主題和可設定控制項。
+- **可選的 [3D Layers](api.zh-HK.md#layers)**。建立 Widget 時透過 `layersView` 傳入自行渲染的 3D 視圖，即可在有場景資料的區域使用。現有整合仍預設顯示 2D 地圖。
 - **與框架無關的整合方式**，並提供一流的 React 支援。
 - **帶版本的地圖來源和資料集**，涵蓋目前及歷史遊戲版本。
 - **本地化支援**，可使用所支援的語言建立地圖內容。
@@ -113,6 +114,23 @@ pnpm update:release      # 使用同一批次發佈資料並部署匹配的 Page
 ```
 
 Demo 建置僅包含應用程式本身，不會打包地圖瓦片或資料。
+
+### 在本機檢查 [Layers](api.zh-HK.md#layers)
+
+請使用包含瓦片、字型和已產生的 Layers 資源的完整 Atlos 工作區。將 `<snapshot-root>` 替換為包含 `Json/MapConfig` 和 `Json/LevelConfig` 的目錄，將 `X.Y.Z` 和 `N-M` 替換為該快照對應的遊戲版本和建置編號。
+
+```bash
+export OEM_GAME_DATA_ROOT='<snapshot-root>'
+pnpm export:atlos --candidate --include-layers --game-version=X.Y.Z --game-build=N-M
+pnpm validate:export --candidate
+pnpm exec vite --host 127.0.0.1 --mode candidate
+```
+
+在 Vite 顯示的網址下開啟 `/demo/`，保留最初選取的版本。候選模式從 `artifacts/candidate/public` 讀取資源，不會修改已準備好的發佈內容或發佈資料。
+
+在 **RGN** 選取區域或子區域，然後按 **LYR** 中的 **Layers** 圖示開啟對應的 3D 場景。在 **LYR** 選取主圖或衛星圖（如有）即可返回 2D 地圖。已發佈點位在 2D 地圖中保留原有連結。
+
+在原 Demo 的 **Widget Config** 中，**Map**、**Satellite imagery** 和 **3D Preview** 只能選取一項，並與 **LYR** 同步。使用 **Version** 切換歷史資料，若目標版本沒有已選區域或樓層，便會返回可用的主圖。
 
 ## 連結
 

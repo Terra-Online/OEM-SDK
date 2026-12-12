@@ -90,6 +90,7 @@ Use `customPointsUrl` for a large point set instead of embedding it in `createOE
 | --- | --- | --- |
 | `resources` | `OEMResources` | Open Endfield Map static origin |
 | `manifest` | `OEMManifest` | Loaded from `resources` |
+| [`layersView`](#layers) | `{ element: HTMLElement; toggle: (active: boolean) => void }` | None |
 | `showRegionSelector` | `boolean` | `true` |
 | `showFloorSelector` | `boolean` | `true` |
 | `horizontalSelectors` | `boolean` | `false` |
@@ -103,7 +104,7 @@ Use `customPointsUrl` for a large point set instead of embedding it in `createOE
 | `onStateChange` | `(state: OEMWidgetState) => void` | None |
 | `onError` | `(error: Error) => void` | None |
 
-Interaction locks affect user input only. Programmatic updates remain available. Creation options are not accepted by `setOptions()`.
+Interaction locks affect user input only. You can update the standard controls, interaction locks and theme with `setOptions()`. Pass `layersView` only at creation.
 
 ## Widget Handle
 
@@ -112,6 +113,7 @@ interface OEMWidget {
   readonly map: OEMMapAPI;
   readonly destroyed: boolean;
   getState(): OEMWidgetState;
+  setLayersActive(active: boolean): void;
   setOptions(options: OEMWidgetConfig): Promise<void>;
   setCustomPoints(points: readonly OEMCustomPoint[]): Promise<void>;
   loadCustomPoints(url: string): Promise<void>;
@@ -160,6 +162,40 @@ const widget = await createOEMWidget('#map', {
 ```
 
 When `resources` is omitted, the SDK follows `https://data.opendfieldmap.org/channels/stable.json` and automatically loads the latest release. Set `manifestPath` explicitly to pin another compatible schema v1 manifest. Manifest asset paths are relative to `baseUrl`, tile requests receive per-file `v` cache keys, and static requests do not include credentials.
+
+### Layers
+
+#### Widget integration
+
+Pass `layersView: { element, toggle }` to `createOEMWidget()` and render your 3D scene in `element`. Keep `showFloorSelector` enabled for **LYR**, which offers the main map, satellite imagery where available, and **Layers** in supported regions. **RGN** selects regions and subregions only.
+
+**LYR** calls `toggle(active)` to request a switch. Confirm it with `widget.setLayersActive(active)`. Pass `true` to show your view or `false` to restore the 2D map. The [`/demo/` example](../examples/basic/demoLayers.ts) listens for `statechange` to follow the selected subregion.
+
+If you omit `layersView` or the release lacks `manifest.layers`, the Widget keeps its usual 2D controls. Switching to an unsupported region restores 2D. Published points retain their original 2D links.
+
+#### Data and localization
+
+In the candidate, `manifest.locales[locale]` points to a dictionary with type names (`markerType.key.*`) and category names (`markerType.category.*`). Replace `*` with `point.type` or the type’s `category.sub`, respectively. Labels such as `layerPreview` and `mainMap` in `manifest.controls[locale]` are optional. Provide localized fallbacks for older releases.
+
+`@opendfieldmap/core` exports `loadOEMLayer(resources, manifest, level, signal?): Promise<OEMLayer>`. It loads one 3D level on demand without a renderer. Older schema v1 manifests remain valid without the optional `layers` catalog (version 2). Check the catalog first, as the loader rejects the request if the catalog is absent or the level ID is unknown.
+
+```ts
+import { defaultOEMResources as resources, loadOEMLayer, loadOEMManifest } from '@opendfieldmap/core';
+
+const signal = AbortSignal.timeout(15_000);
+const manifest = await loadOEMManifest(resources, signal);
+const level = manifest.layers?.regions['WL_2'];
+if (level) {
+  const layer = await loadOEMLayer(resources, manifest, level, signal);
+  console.log(layer.floors, layer.batches);
+}
+```
+
+For manual cancellation, create an `AbortController`, pass `controller.signal` to both calls and invoke `controller.abort()` when the selection changes.
+
+- `layers.regions[subregionId]` gives the default level ID. Portal interiors have separate IDs in `layers.levels` with the same `subregion`. Load each by its own ID.
+- `OEMLayer` contains `floors`, terrain `batches` and an optional `landmark`. Meshes use `Float32Array` positions and `Uint16Array` or `Uint32Array` indices.
+- Check `layer.points[pointId]` before using it. A point may have no anchor in this level. Anchors store game-space `position: [x, y, z]` and a numeric `floor` ID. ID `0` means outside named floors.
 
 ## URL Adapter
 

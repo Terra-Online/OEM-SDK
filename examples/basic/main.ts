@@ -1,5 +1,15 @@
-import { fetchOEMJson, loadOEMManifest, resolveOEMAsset } from '@opendfieldmap/core';
+/// <reference types="vite/client" />
+import {
+  defaultOEMResources,
+  fetchOEMJson,
+  getOEMDefaultFloor,
+  getOEMRegion,
+  loadOEMManifest,
+  resolveOEMAsset,
+  withOEMAbort,
+} from '@opendfieldmap/core';
 import type { OEMManifest, OEMPointType, OEMResources } from '@opendfieldmap/core';
+import { createDemoLayers } from './demoLayers';
 import {
   createOEMWidget,
   createClickPointTool,
@@ -36,24 +46,32 @@ error.setAttribute('role', 'alert');
 app.append(widgetHost, error);
 
 const urlOptions = window.location.search ? parseOEMUrlPatch(window.location.search) : {};
-const usesLocalResources = document.querySelector('script[src="/@vite/client"]') !== null;
-const dataOrigin = 'https://data.opendfieldmap.org';
+const usesLocalResources = import.meta.env.DEV;
+const candidate = usesLocalResources && import.meta.env.MODE === 'candidate';
 const stableResources: OEMResources = usesLocalResources
-  ? { baseUrl: window.location.origin, manifestPath: '/channels/stable.json' }
-  : { baseUrl: dataOrigin, manifestPath: '/channels/stable.json' };
+  ? { ...defaultOEMResources, baseUrl: window.location.origin }
+  : defaultOEMResources;
 type ReleaseHistory = {
   schemaVersion: number;
-  versions: Array<{ id: string; gameVersion: string; gameBuild: string; manifestPath: string }>;
+  versions: Array<{
+    id: string;
+    gameVersion: string;
+    gameBuild: string;
+    manifestPath: string;
+    generatedAt: string;
+  }>;
+  previous?: ReleaseHistory['versions'][number];
 };
 
 const loadHistory = async (): Promise<ReleaseHistory['versions']> => {
   try {
     const history = await fetchOEMJson<ReleaseHistory>(
-      resolveOEMAsset(dataOrigin, '/channels/history.json'),
+      resolveOEMAsset(defaultOEMResources.baseUrl, '/channels/history.json'),
       AbortSignal.timeout(5000),
     );
     if (history.schemaVersion !== 1 || !Array.isArray(history.versions)) return [];
-    return history.versions.filter(
+    const entries = history.previous ? [...history.versions, history.previous] : history.versions;
+    return entries.filter(
       (entry) =>
         entry &&
         /^atlos-[a-f0-9]{7}$/.test(entry.id) &&
@@ -66,11 +84,11 @@ const loadHistory = async (): Promise<ReleaseHistory['versions']> => {
   }
 };
 const defaultMarkerTypes = ['aurylene', 'crate_i', 'crate_ii', 'crate_iii', 'cratesurprise', 'cratelocked'];
+const defaultLayers = { locale: 'en-US', markerTypes: defaultMarkerTypes };
 const defaultConfig: OEMWidgetConfig = {
+  ...defaultLayers,
   region: 'VL',
-  locale: 'en-US',
   subregion: 'VL_1',
-  markerTypes: defaultMarkerTypes,
   center: { x: 3848, z: -5072 },
 };
 const defaultCreation: DemoCreationConfig = {
@@ -78,7 +96,7 @@ const defaultCreation: DemoCreationConfig = {
   lockDrag: OEM_MAP_DEFAULTS.lockDrag,
   lockZoom: OEM_MAP_DEFAULTS.lockZoom,
   theme: OEM_MAP_DEFAULTS.theme,
-  showFloorSelector: false,
+  showFloorSelector: true,
 };
 const instanceIcon = new URL('../assets/instance.webp', import.meta.url).href;
 // Bump this key whenever the demo's custom-point JSON schema/content changes.
@@ -114,7 +132,16 @@ let clickPointsPanel: DemoClickPointsPanel | undefined;
 let manifest: OEMManifest;
 let versions: readonly DemoVersionOption[] = [];
 let selectedVersion: DemoVersionOption;
-let creation = { ...defaultCreation };
+let creation = {
+  ...defaultCreation,
+  theme: urlOptions.theme ?? defaultCreation.theme,
+  lockDrag: urlOptions.lockDrag ?? defaultCreation.lockDrag,
+  lockZoom: urlOptions.lockZoom ?? defaultCreation.lockZoom,
+  showScaleBar: urlOptions.showScaleBar ?? defaultCreation.showScaleBar,
+  showRegionSelector: urlOptions.showRegionSelector ?? defaultCreation.showRegionSelector,
+  showFloorSelector: urlOptions.showFloorSelector ?? defaultCreation.showFloorSelector,
+  horizontalSelectors: urlOptions.horizontalSelectors ?? defaultCreation.horizontalSelectors,
+};
 let customPoints: OEMCustomPoint[] = defaultCustomPoints.map((point) => ({
   ...point,
   position: { ...point.position },
@@ -123,10 +150,11 @@ let customPointsUrl: string | undefined = defaultCustomPointsUrl;
 let clickPointMode: OEMClickPointMode = 'multiple';
 let clickTool: OEMClickPointTool | undefined;
 let operation = Promise.resolve();
+let layers: ReturnType<typeof createDemoLayers>;
 
-const reportError = (cause: unknown) => {
-  error.textContent = cause instanceof Error ? cause.message : String(cause);
-  error.hidden = false;
+const reportError = (cause?: unknown) => {
+  error.hidden = cause === undefined;
+  error.textContent = cause instanceof Error ? cause.message : String(cause ?? '');
 };
 
 const handleMapClick = (click: OEMMapClick): void => {
@@ -157,20 +185,77 @@ const toConfig = (state: OEMWidgetState): OEMWidgetConfig => ({
   center: { ...state.center },
 });
 
-const mountWidget = async (config: OEMWidgetConfig): Promise<OEMWidget> => {
-  const resources: OEMResources = {
-    baseUrl: selectedVersion.baseUrl,
-    manifestPath: selectedVersion.manifestPath,
-  };
-  widget = await createOEMWidget(widgetHost, {
-    resources,
-    manifest,
-    ...config,
-    ...(customPointsUrl ? { customPointsUrl } : { customPoints }),
-    ...creation,
-    onStateChange: (state) => panel?.sync(state, creation, customPoints, customPointsUrl),
-    onError: reportError,
-  });
+const loadVersion = async (
+  version: DemoVersionOption,
+  config: OEMWidgetConfig,
+  preloadedManifest?: OEMManifest,
+): Promise<void> => {
+  const resources: OEMResources = { baseUrl: version.baseUrl, manifestPath: version.manifestPath };
+  const nextManifest = preloadedManifest ?? (await loadOEMManifest(resources));
+  const pointTypes = await fetchOEMJson<Record<string, OEMPointType>>(
+    resolveOEMAsset(resources.baseUrl, nextManifest.types.path),
+  );
+  // A historical release may predate the current district, floor, or satellite imagery.
+  if (!preloadedManifest && widget) {
+    const region = nextManifest.regions.find((item) => item.id === config.region);
+    const keepArea =
+      region && (!config.subregion || region.subregions.some((item) => item.id === config.subregion));
+    config = {
+      ...config,
+      region: region?.id ?? nextManifest.defaultRegionId,
+      subregion: keepArea ? config.subregion : null,
+      center: keepArea ? config.center : undefined,
+      zoom: keepArea ? config.zoom : undefined,
+      floor: keepArea && region.floors.some((floor) => floor.id === config.floor) ? config.floor : undefined,
+      satellite: !!region?.satellite && config.satellite,
+    };
+  }
+  // Mount offscreen at the real viewport size so a failed version change keeps the working map intact.
+  const slot = document.createElement('div');
+  slot.style.cssText = 'position:absolute;inset:0;visibility:hidden';
+  widgetHost.append(slot);
+  const nextLayers = createDemoLayers(app, resources, nextManifest, pointTypes, reportError, (active) =>
+    panel?.setPreview(active),
+  );
+  let next: OEMWidget | undefined;
+  let nextPanel: DemoConfigPanel;
+  try {
+    next = await createOEMWidget(slot, {
+      resources,
+      manifest: nextManifest,
+      layersView: nextLayers?.layersView,
+      ...config,
+      markerTypes: Array.isArray(config.markerTypes)
+        ? config.markerTypes.filter((type) => Object.hasOwn(pointTypes, type))
+        : config.markerTypes,
+      ...(customPointsUrl ? { customPointsUrl } : { customPoints }),
+      ...creation,
+      onStateChange: (state) => {
+        if (next && next === widget) panel?.sync(state, creation, customPoints, customPointsUrl);
+      },
+      onError: reportError,
+    });
+    nextPanel = createDemoConfigPanel(nextManifest, pointTypes, defaultMarkerTypes, panelCallbacks, {
+      selected: version.id,
+      options: versions,
+    });
+  } catch (cause) {
+    next?.destroy();
+    slot.remove();
+    throw cause;
+  }
+  layers?.destroy();
+  widget?.destroy();
+  panel?.destroy();
+  panel?.element.remove();
+  widgetHost.replaceChildren(slot);
+  slot.style.visibility = '';
+  manifest = nextManifest;
+  selectedVersion = version;
+  widget = next;
+  layers = nextLayers;
+  panel = nextPanel;
+  app.append(panel.element);
   clickTool = createClickPointTool(widget.map, { mode: clickPointMode, style: 'framed', icon: instanceIcon });
   customPoints = widget.map.getCustomPoints();
   widget.on('custompointschange', () => {
@@ -179,36 +264,10 @@ const mountWidget = async (config: OEMWidgetConfig): Promise<OEMWidget> => {
     customPointsPanel?.setPoints(customPoints);
     panel?.sync(widget!.getState(), creation, customPoints, customPointsUrl);
   });
+  layers?.bind(widget);
+  widget.on('regionchange', () => reportError());
   widget.on('click', handleMapClick);
-  panel?.sync(widget.getState(), creation, customPoints, customPointsUrl);
-  return widget;
-};
-
-const loadVersion = async (
-  version: DemoVersionOption,
-  config: OEMWidgetConfig,
-  preloadedManifest?: OEMManifest,
-): Promise<void> => {
-  const resources: OEMResources = { baseUrl: version.baseUrl, manifestPath: version.manifestPath };
-  const nextManifest = preloadedManifest ?? (await loadOEMManifest(resources));
-
-  widget?.destroy();
-  widget = undefined;
-  panel?.destroy();
-  panel?.element.remove();
-  panel = undefined;
-  manifest = nextManifest;
-  selectedVersion = version;
-  const [pointTypes, mountedWidget] = await Promise.all([
-    fetchOEMJson<Record<string, OEMPointType>>(resolveOEMAsset(resources.baseUrl, nextManifest.types.path)),
-    mountWidget(config),
-  ]);
-  panel = createDemoConfigPanel(manifest, pointTypes, defaultMarkerTypes, panelCallbacks, {
-    selected: selectedVersion.id,
-    options: versions,
-  });
-  app.append(panel.element);
-  panel.sync(mountedWidget.getState(), creation, customPoints, customPointsUrl);
+  panel.sync(widget.getState(), creation, customPoints, customPointsUrl);
 };
 
 /** Serializes Demo operations so expensive layer updates cannot overlap. */
@@ -252,7 +311,48 @@ clickPointsPanel = createDemoClickPointsPanel(clickPointMode, {
 });
 app.append(clickPointsPanel.element);
 
+function locatePoint(id: string, openIn3D: boolean) {
+  enqueue(async () => {
+    if (!widget) return;
+    // A link may still be resolving while the user chooses a different region or view.
+    const instance = widget;
+    const controller = new AbortController();
+    const { signal } = controller;
+    for (const event of ['pointerdown', 'keydown', 'wheel', 'click']) {
+      widgetHost.addEventListener(event, () => controller.abort(), { capture: true, once: true, signal });
+    }
+    try {
+      const point = await withOEMAbort(instance.loadPoint(id), signal);
+      if (!point || instance.destroyed || instance !== widget) return;
+      const region = getOEMRegion(manifest, point.regionId);
+      const { markerTypes, zoom } = instance.getState();
+      await instance.setOptions({
+        region: point.regionId,
+        subregion: point.subregionId,
+        floor: point.position.floorId ?? getOEMDefaultFloor(region),
+        center: { x: point.position.x, z: point.position.z },
+        zoom: Math.max(zoom, region.maxNativeZoom),
+        markerTypes:
+          markerTypes === '*' || markerTypes.includes(point.type)
+            ? markerTypes
+            : [...markerTypes, point.type],
+      });
+      if (signal.aborted || instance.destroyed || instance !== widget) return;
+      const live = instance.getState();
+      if (live.regionId !== point.regionId || live.subregionId !== point.subregionId) return;
+      await layers?.locate(point, openIn3D);
+    } catch (cause) {
+      if (!signal.aborted) throw cause;
+    } finally {
+      controller.abort();
+    }
+  });
+}
+
 const panelCallbacks = {
+  selectView(view: 'map' | 'satellite' | 'layers') {
+    layers?.selectView(view);
+  },
   update(update: OEMWidgetConfig) {
     enqueue(async () => {
       await widget?.setOptions(update);
@@ -271,7 +371,12 @@ const panelCallbacks = {
     if (!version || version.id === selectedVersion.id) return;
     enqueue(async () => {
       const config = widget ? toConfig(widget.getState()) : defaultConfig;
-      await loadVersion(version, config);
+      try {
+        await loadVersion(version, config);
+      } catch (cause) {
+        if (widget) panel?.sync(widget.getState(), creation, customPoints, customPointsUrl);
+        throw cause;
+      }
     });
   },
   reset() {
@@ -289,33 +394,60 @@ const panelCallbacks = {
 };
 
 const initialize = async () => {
-  const [stableManifest, history] = await Promise.all([loadOEMManifest(stableResources), loadHistory()]);
+  // Candidate reviews compare against the existing local channel, even for the same game build.
+  const previousResources = {
+    ...defaultOEMResources,
+    baseUrl: resolveOEMAsset(window.location.origin, '/public'),
+  };
+  const [stableManifest, history, previous] = await Promise.all([
+    loadOEMManifest(stableResources),
+    loadHistory(),
+    candidate ? loadOEMManifest(previousResources).catch(() => undefined) : undefined,
+  ]);
   versions = [
     {
       id: stableManifest.releaseId,
-      label: stableManifest.gameVersionLabel ?? stableManifest.gameVersion.replaceAll('_', '.'),
+      label: candidate
+        ? stableManifest.gameVersion.replaceAll('_', '.')
+        : (stableManifest.gameVersionLabel ?? stableManifest.gameVersion.replaceAll('_', '.')),
       baseUrl: stableResources.baseUrl,
       manifestPath: stableResources.manifestPath,
     },
+    ...(previous && previous.releaseId !== stableManifest.releaseId
+      ? [
+          {
+            id: previous.releaseId,
+            label: previous.gameVersion.replaceAll('_', '.') + ' · Stable',
+            ...previousResources,
+          },
+        ]
+      : []),
     ...history
-      .filter(
-        (entry) =>
-          entry.id !== stableManifest.releaseId &&
-          !(entry.gameVersion === stableManifest.gameVersion && entry.gameBuild === stableManifest.gameBuild),
-      )
+      .filter((entry) => entry.id !== stableManifest.releaseId && entry.id !== previous?.releaseId)
       .map((entry) => ({
         id: entry.id,
-        label: `${entry.gameVersion.replaceAll('_', '.')} (${entry.gameBuild})`,
-        baseUrl: dataOrigin,
+        label:
+          entry.gameVersion === stableManifest.gameVersion && entry.gameBuild === stableManifest.gameBuild
+            ? `${entry.gameVersion.replaceAll('_', '.')} · ${entry.generatedAt.slice(0, 10)}`
+            : `${entry.gameVersion.replaceAll('_', '.')} (${entry.gameBuild})`,
+        baseUrl: defaultOEMResources.baseUrl,
         manifestPath: entry.manifestPath,
       })),
   ];
   selectedVersion = versions[0];
-  await loadVersion(selectedVersion, { ...defaultConfig, ...urlOptions }, stableManifest);
+  // A linked region or subregion needs its own view preset from the selected release.
+  const defaults = urlOptions.region || urlOptions.subregion !== undefined ? defaultLayers : defaultConfig;
+  await loadVersion(selectedVersion, { ...defaults, ...urlOptions }, stableManifest);
+  const query = new URLSearchParams(location.search);
+  const openIn3D = query.get('view') === '3d' && !!manifest.layers;
+  const pointId = query.get('point');
+  if (pointId && manifest.pointIndex) locatePoint(pointId, openIn3D);
+  else if (openIn3D) void layers?.display();
 
   window.addEventListener(
     'beforeunload',
     () => {
+      layers?.destroy();
       panel?.destroy();
       customPointsPanel?.destroy();
       clickPointsPanel?.destroy();

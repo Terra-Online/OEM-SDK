@@ -89,6 +89,7 @@ interface OEMClickPointOptions {
 | --- | --- | --- |
 | `resources` | `OEMResources` | Open Endfield Map 静态资源源 |
 | `manifest` | `OEMManifest` | 从 `resources` 加载 |
+| [`layersView`](#layers) | `{ element: HTMLElement; toggle: (active: boolean) => void }` | 无 |
 | `showRegionSelector` | `boolean` | `true` |
 | `showFloorSelector` | `boolean` | `true` |
 | `horizontalSelectors` | `boolean` | `false` |
@@ -102,7 +103,7 @@ interface OEMClickPointOptions {
 | `onStateChange` | `(state: OEMWidgetState) => void` | 无 |
 | `onError` | `(error: Error) => void` | 无 |
 
-交互锁定只影响用户输入，程序化更新仍然可用。其中 `theme`、`lockDrag`、`lockZoom` 也支持运行时通过 `setOptions()` 或底层 API 更新；控件布局与显隐仍为创建参数。
+交互锁定只影响用户输入。标准控件、交互锁定和主题均可通过 `setOptions()` 更新。`layersView` 仅在创建时传入。
 
 ## Widget 实例
 
@@ -111,6 +112,7 @@ interface OEMWidget {
   readonly map: OEMMapAPI;
   readonly destroyed: boolean;
   getState(): OEMWidgetState;
+  setLayersActive(active: boolean): void;
   setOptions(options: OEMWidgetConfig): Promise<void>;
   setCustomPoints(points: readonly OEMCustomPoint[]): Promise<void>;
   loadCustomPoints(url: string): Promise<void>;
@@ -157,6 +159,40 @@ const widget = await createOEMWidget('#map', {
 ```
 
 省略 `resources` 时，SDK 会通过 `https://data.opendfieldmap.org/channels/stable.json` 自动加载最新 release。显式设置 `manifestPath` 可以固定到其他兼容的 schema v1 manifest。Manifest 中的资产路径相对 `baseUrl`，瓦片请求会带单文件 `v` 缓存键，静态请求不会携带凭据。
+
+### Layers
+
+#### 接入 Widget
+
+调用 `createOEMWidget()` 时传入 `layersView: { element, toggle }`，由宿主在 `element` 中渲染 3D 场景。保持 `showFloorSelector` 启用，即可在 **LYR** 中选择主图、卫星图（如有）或 **Layers**（限支持 3D 的区域）。**RGN** 仅用于选择区域和子区域。
+
+**LYR** 调用 `toggle(active)` 请求切换。宿主调用 `widget.setLayersActive(active)` 确认切换，传入 `true` 显示宿主视图，传入 `false` 恢复 2D 地图。[`/demo/` 示例](../examples/basic/demoLayers.ts) 通过监听 `statechange` 根据所选子区域更新场景。
+
+未传入 `layersView` 或数据版本缺少 `manifest.layers` 时，Widget 保留原有的 2D 控件。切换到不支持 3D 的区域时会恢复 2D 地图。已发布点位在 2D 地图中保留原有链接。
+
+#### 数据与本地化
+
+候选版本中，`manifest.locales[locale]` 指向的语言包包含点位类型名称 `markerType.key.*` 和分类名称 `markerType.category.*`。分别用 `point.type` 和对应类型的 `category.sub` 替换 `*`。`manifest.controls[locale]` 中的 `layerPreview`、`mainMap` 等控件文案为可选项。旧版本可能缺少这些名称和文案，请提供相应语言的备用文本。
+
+`@opendfieldmap/core` 提供 `loadOEMLayer(resources, manifest, level, signal?): Promise<OEMLayer>`，可按需加载单个 3D 场景，无需渲染器。`layers` 目录（版本 2）为可选项，未包含它的旧版 schema v1 manifest 仍然有效。加载前请先检查目录，缺少目录或找不到场景 ID 时，加载请求会被拒绝。
+
+```ts
+import { defaultOEMResources as resources, loadOEMLayer, loadOEMManifest } from '@opendfieldmap/core';
+
+const signal = AbortSignal.timeout(15_000);
+const manifest = await loadOEMManifest(resources, signal);
+const level = manifest.layers?.regions['WL_2'];
+if (level) {
+  const layer = await loadOEMLayer(resources, manifest, level, signal);
+  console.log(layer.floors, layer.batches);
+}
+```
+
+如需手动取消，请向两个函数传入同一个 `AbortController` 的 `signal`，并在切换场景时调用 `controller.abort()`。
+
+- `layers.regions[subregionId]` 给出子区域的默认场景 ID。通过传送门进入的室内场景与默认场景共用 `subregion`，在 `layers.levels` 中各有独立的 ID，需按 ID 分别加载。
+- `OEMLayer` 包含楼层 `floors`、地形批次 `batches` 和可选的地标 `landmark`。网格顶点坐标使用 `Float32Array`，索引使用 `Uint16Array` 或 `Uint32Array`。
+- 点位在当前场景中可能没有锚点，请先检查 `layer.points[pointId]` 是否存在。锚点包含游戏坐标 `position: [x, y, z]` 和数字楼层 ID `floor`。ID 为 `0` 表示不属于任何具名楼层。
 
 ## URL 适配器
 
