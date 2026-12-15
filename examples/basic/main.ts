@@ -60,7 +60,6 @@ type ReleaseHistory = {
     manifestPath: string;
     generatedAt: string;
   }>;
-  previous?: ReleaseHistory['versions'][number];
 };
 
 const loadHistory = async (): Promise<ReleaseHistory['versions']> => {
@@ -70,8 +69,7 @@ const loadHistory = async (): Promise<ReleaseHistory['versions']> => {
       AbortSignal.timeout(5000),
     );
     if (history.schemaVersion !== 1 || !Array.isArray(history.versions)) return [];
-    const entries = history.previous ? [...history.versions, history.previous] : history.versions;
-    return entries.filter(
+    return history.versions.filter(
       (entry) =>
         entry &&
         /^atlos-[a-f0-9]{7}$/.test(entry.id) &&
@@ -423,13 +421,15 @@ const initialize = async () => {
         ]
       : []),
     ...history
-      .filter((entry) => entry.id !== stableManifest.releaseId && entry.id !== previous?.releaseId)
+      .filter(
+        (entry) =>
+          entry.id !== stableManifest.releaseId &&
+          entry.id !== previous?.releaseId &&
+          !(entry.gameVersion === stableManifest.gameVersion && entry.gameBuild === stableManifest.gameBuild),
+      )
       .map((entry) => ({
         id: entry.id,
-        label:
-          entry.gameVersion === stableManifest.gameVersion && entry.gameBuild === stableManifest.gameBuild
-            ? `${entry.gameVersion.replaceAll('_', '.')} · ${entry.generatedAt.slice(0, 10)}`
-            : `${entry.gameVersion.replaceAll('_', '.')} (${entry.gameBuild})`,
+        label: `${entry.gameVersion.replaceAll('_', '.')} (${entry.gameBuild})`,
         baseUrl: defaultOEMResources.baseUrl,
         manifestPath: entry.manifestPath,
       })),
