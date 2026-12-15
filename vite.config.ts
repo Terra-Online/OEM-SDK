@@ -1,11 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Connect } from 'vite';
 // @ts-expect-error Shared build script is plain JavaScript.
 import { compileOEMStyles } from './scripts/styles.mjs';
 
 const root = import.meta.dirname;
+const rewriteTile: Connect.NextHandleFunction = (request, _response, next) => {
+  const match = request.url?.match(/^(\/public)?\/tiles\/cas\/\d+\/-?\d+\/-?\d+\.webp\?v=([a-f0-9]{16})$/);
+  if (match) request.url = `${match[1] ?? ''}/tiles/blobs/${match[2]}.webp`;
+  next();
+};
 const devStylesId = '\0oem-sdk-dev-styles.css';
 const rawSvgDirectories = [
   resolve(root, 'packages/map/src/assets'),
@@ -29,7 +34,31 @@ export default defineConfig(({ command, mode }) => {
                 { stdio: 'inherit' },
               );
             },
+            configurePreviewServer(server) {
+              server.middlewares.use(rewriteTile);
+              // The Pages demo build deliberately excludes the data tree.
+              server.middlewares.use(async (request, response, next) => {
+                const blob = request.url?.match(/^\/tiles\/blobs\/([a-f0-9]{16}\.webp)$/);
+                if (!blob) return next();
+                try {
+                  const data = await readFile(
+                    resolve(
+                      root,
+                      candidate ? 'artifacts/candidate/public' : 'public',
+                      'tiles/blobs',
+                      blob[1],
+                    ),
+                  );
+                  response.setHeader('Content-Type', 'image/webp');
+                  response.end(data);
+                } catch (error) {
+                  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return next(error);
+                  next();
+                }
+              });
+            },
             configureServer(server) {
+              server.middlewares.use(rewriteTile);
               if (!candidate) return;
               // Exports replace the entire candidate tree. Let Vite serve these files
               // directly from disk without caching a publicDir index across releases.

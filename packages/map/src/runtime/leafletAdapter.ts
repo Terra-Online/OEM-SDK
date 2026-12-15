@@ -35,7 +35,8 @@ export class CoveredTileLayer extends SmoothTileLayer {
     private coverage: OEMRegion['coverage'],
     private floor: OEMFloor,
   ) {
-    super(url, options);
+    // Preserve the placeholder through Leaflet's coordinate interpolation.
+    super(url, Object.assign({}, options, { v: '{v}' }));
   }
   getTileUrl(coords: L.Coords): string {
     const tile = lookupOEMTile(this.coverage, this.floor, coords.z, coords.x, coords.y);

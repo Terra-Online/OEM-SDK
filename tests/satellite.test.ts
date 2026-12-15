@@ -21,7 +21,18 @@ it('switches main imagery, retains the preference across floors and unsupported 
     ]),
   );
   region.coverage = coverage;
-  region.satellite = { id: 'M', tileTemplate: '/satellite/{z}/{x}/{y}.webp', maxNativeZoom: 1, coverage };
+  region.satellite = {
+    id: 'M',
+    tileTemplate: '/satellite/{z}/{x}/{y}/{v}.webp',
+    maxNativeZoom: 1,
+    coverage,
+    tileVersions: Object.fromEntries(
+      Object.entries(coverage).map(([z, floors]) => [
+        z,
+        Object.fromEntries(Object.keys(floors.M).map((y) => [y, Array(41).fill('0123456789abcdef')])),
+      ]),
+    ),
+  };
   const other = structuredClone(region);
   other.id = 'Other';
   other.initialView.regionId = other.id;
@@ -38,6 +49,7 @@ it('switches main imagery, retains the preference across floors and unsupported 
   widget = await createOEMWidget(host, { manifest, labels: false, markerTypes: false, satellite: true });
   const tiles = () => [...host.querySelectorAll<HTMLImageElement>('.leaflet-tile')].map((tile) => tile.src);
   expect(tiles().some((url) => url.includes('/satellite/1/'))).toBe(true);
+  expect(tiles().some((url) => url.endsWith('/0123456789abcdef.webp'))).toBe(true);
   const center = widget.getState().center;
   await widget.setOptions({ floor: 'B1' });
   expect(tiles().some((url) => url.includes('/satellite/'))).toBe(false);

@@ -34,13 +34,14 @@ Demo 從 `/channels/history.json` 讀取各遊戲版本、各 hotfix 對應的�
 /map/{gameVersion}/{releaseId}/boundaries/{regionId}.json
 /map/{gameVersion}/{releaseId}/boundaries/{regionId}.game.json
 /map/{gameVersion}/{releaseId}/supplements/{regionId}.json
-/tiles/{gameVersion}/{gameBuild}/{regionId}/{z}/{x}/{y}.webp?v={tileHash}
-/tiles/{gameVersion}/{gameBuild}/{regionId}/{z}/{x}/{y}_{floorId}.webp?v={tileHash}
+/tiles/cas/{z}/{x}/{y}.webp?v={tileHash}
+/tiles/blobs/{tileHash}.webp
 /fonts/harmony/{sha256}/HMSans.woff2
 /fonts/novecento/{sha256}/{filename}.woff2
 ```
 
-`gameVersion` 使用路徑安全形式，例如 `1_5_3`；`gameBuild` 記錄資源 build，例如 `10506507-7`；`gameVersionLabel` 將兩者組合用於顯示，例如 `1.5.3 (10506507-7)`。`releaseId` 令 manifest、點位、地名和邊界保持不可變。`type.json` 保留一般點位類型，並將來源資料中的全部 NPC 和檔案條目分別統一為 `npc` 與 `files` 兩種聚合類型。瓦片物件路徑在同一 build 內保持穩定；同一遊戲版本的不同 build 使用不同的物件前綴，避免互相覆蓋；同 build 的不同 release 可重用 CDN 快取，只有變更的瓦片需要回源。不帶 `v` 時會存取該穩定路徑下的最新物件。主層瓦片檔名不帶樓層後綴，其他樓層使用 `_l1` 這類小寫檔名後綴。
+`gameVersion` 使用路徑安全形式，例如 `1_5_3`；`gameBuild` 記錄資源 build，例如 `10506507-7`；`gameVersionLabel` 將兩者組合用於顯示，例如 `1.5.3 (10506507-7)`。`releaseId` 令 manifest、點位、地名和邊界保持不可變。`type.json` 保留一般點位類型，並將來源資料中的全部 NPC 和檔案條目分別統一為 `npc` 與 `files` 兩種聚合類型。
+`tileVersions` 按覆蓋範圍的座標順序記錄每張瓦片 SHA-256 的前 16 位小寫十六進制字元。伺服器按 `v` 將 CAS 請求重寫到對應的 blob 並清空查詢字串。新版客戶端亦支援在自訂範本中直接使用 `{v}`。
 
 使用方只需設定 `baseUrl` 和 `manifestPath`，不應自行拼接單一內容路徑。
 
@@ -56,13 +57,13 @@ OEM 和 Game 邊界檔案統一使用可讀的 `{ count, boundaries }` 集合結
 - 供第三方網站使用時允許跨來源 `GET`、`HEAD` 和 `OPTIONS`。
 - 不使用不透明圖片取代缺失瓦片；未覆蓋座標必須保持透明。
 
-已發佈的 release 目錄不可覆蓋。瓦片物件會在 stable channel 切換前原位更新；單一瓦片 `v` 值可避免 CDN 重用過期內容。
+切換 stable 前只上傳新增瓦片。只要快取的舊 manifest 仍引用舊路徑，就需保留這些路徑。
 
 ## R2 發佈校驗
 
 `pnpm version:game` 會將啟動器版本與 AKEData 中最近一個提交標題為數字 build ID（例如 `10506507-7`）的提交配對。手動固定 AKEData 快照時，可設定 `OEM_GAME_BUILD` 指定 build。
 
-執行 `pnpm deploy:data -- --confirm-release <releaseId>` 後，發佈腳本會自動執行 `pnpm validate:r2`。該校驗會用大小比較確認本地物件已全部進入 R2，透過設定的 CDN 取得 manifest 宣告的全部資產，驗證內容位元組與 SHA-256，並檢查 `Content-Type`、`Cache-Control` 和代表性瓦片的回應標頭。它不會開啟瀏覽器，也不會執行線上煙測。
+執行 `pnpm deploy:data -- --confirm-release <releaseId>` 後，發佈腳本會自動執行 `pnpm validate:r2`。該校驗會用校驗和比較確認本地物件已全部進入 R2，透過設定的 CDN 取得 manifest 宣告的全部資產，驗證內容位元組與 SHA-256，並檢查 `Content-Type`、`Cache-Control` 和代表性瓦片的回應標頭和內容。它不會開啟瀏覽器，也不會執行線上煙測。
 
 R2 憑證可以透過 `OEM_R2_ACCESS_KEY_ID`、`OEM_R2_ACCESS_KEY_SECRET` 和 `OEM_R2_ENDPOINT` 提供；環境變數優先於本地設定。憑證不應提交到倉庫，也不應出現在 CI 日誌中。
 

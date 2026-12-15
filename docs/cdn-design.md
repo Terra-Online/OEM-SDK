@@ -35,8 +35,8 @@ The optional `previous` entry identifies the preceding snapshot of the current h
 /map/{gameVersion}/{releaseId}/boundaries/{regionId}.json
 /map/{gameVersion}/{releaseId}/boundaries/{regionId}.game.json
 /map/{gameVersion}/{releaseId}/supplements/{regionId}.json
-/tiles/{gameVersion}/{gameBuild}/{regionId}/{z}/{x}/{y}.webp?v={tileHash}
-/tiles/{gameVersion}/{gameBuild}/{regionId}/{z}/{x}/{y}_{floorId}.webp?v={tileHash}
+/tiles/cas/{z}/{x}/{y}.webp?v={tileHash}
+/tiles/blobs/{tileHash}.webp
 /fonts/harmony/{sha256}/HMSans.woff2
 /fonts/novecento/{sha256}/{filename}.woff2
 ```
@@ -46,11 +46,7 @@ The optional `previous` entry identifies the preceding snapshot of the current h
 `releaseId` makes the manifest, marker data, labels, and boundaries immutable.
 Marker images are shared content-addressed assets under `/marker/assets/{sha256}/`; releases reference them without duplicating them.
 `type.json` preserves regular marker types and exposes all source NPC and archive entries as the aggregate `npc` and `files` types respectively.
-Tile object paths remain stable within a game build. The SDK adds a short
-content-derived `v` value for each tile, so unchanged tiles retain their CDN
-cache key across releases with the same build and only changed tiles return to origin. Builds with the same game version use separate object prefixes. Omitting
-`v` addresses the latest object at that stable path. Main-floor tile names have
-no floor suffix; additional floors use a lowercase suffix such as `_l1`.
+Schema 1 stores the first 16 lowercase hex digits of each tile’s SHA-256 in `tileVersions`, in coverage order. The host rewrites the CAS URL to the matching blob and clears the query. Clients may also use `{v}` in custom templates to interpolate the version directly.
 
 Consumers should provide only `baseUrl` and `manifestPath`. They should not construct individual content paths.
 
@@ -66,13 +62,13 @@ The optional `regions[].walls` reference contains wall segments grouped by subre
 - Allow cross-origin `GET`, `HEAD`, and `OPTIONS` requests when used by third-party sites.
 - Do not replace missing tiles with opaque images; uncovered coordinates must remain transparent.
 
-Published release directories are immutable. Tile objects are updated in place before the stable channel changes; per-tile `v` values prevent stale CDN reuse.
+Publish only new blobs before switching the channel. Retain legacy paths while cached manifests still reference them.
 
 ## R2 Release Validation
 
 `pnpm version:game` pairs the launcher version with the latest AKEData commit whose subject is a numeric build ID such as `10506507-7`. Set `OEM_GAME_BUILD` to label a manually pinned AKEData snapshot.
 
-Run `pnpm update:local` to export and validate data, build the demo, and prepare one deterministic R2 plan. The generated plan records channel and manifest hashes, so `pnpm deploy:data -- --confirm-release <releaseId>` refuses stale or mixed batches. `pnpm update:demo` is the only standalone demo path; it never changes the manifest or channel. After publication, the publisher runs `pnpm validate:r2`. It compares every local object with the R2 bucket by size, fetches all manifest-declared assets through the configured CDN, verifies their bytes and SHA-256 values, and checks `Content-Type`, `Cache-Control`, and representative tile headers. It does not open a browser or perform an online smoke test.
+Run `pnpm update:local` to export and validate data, build the demo, and prepare one deterministic R2 plan. The generated plan records channel and manifest hashes, so `pnpm deploy:data -- --confirm-release <releaseId>` refuses stale or mixed batches. `pnpm update:demo` is the only standalone demo path; it never changes the manifest or channel. After publication, the publisher runs `pnpm validate:r2`. It compares every local object with the R2 bucket by checksum, fetches all manifest-declared assets through the configured CDN, verifies their bytes and SHA-256 values, and checks `Content-Type`, `Cache-Control`, and representative tile headers and content. It does not open a browser or perform an online smoke test.
 
 R2 credentials may be supplied through `OEM_R2_ACCESS_KEY_ID`, `OEM_R2_ACCESS_KEY_SECRET`, and `OEM_R2_ENDPOINT`; environment variables take precedence over local configuration. Keep credentials out of the repository and CI logs.
 

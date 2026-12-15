@@ -28,5 +28,10 @@ export const lookupOEMTile = (
   return { covered: false };
 };
 
-export const appendOEMTileVersion = (url: string, version?: string): string =>
-  version ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}` : url;
+export const appendOEMTileVersion = (url: string, version?: string): string => {
+  if (!version) return url;
+  const encoded = encodeURIComponent(version);
+  return url.includes('{v}')
+    ? url.replaceAll('{v}', encoded)
+    : `${url}${url.includes('?') ? '&' : '?'}v=${encoded}`;
+};

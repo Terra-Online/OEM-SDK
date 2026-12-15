@@ -124,7 +124,11 @@ if (
 const releaseRoot = `${manifest.gameVersion}/${manifest.releaseId}`;
 const markerRoot = `/marker/${releaseRoot}`;
 const mapRoot = `/map/${releaseRoot}`;
-const tileRootPath = `/tiles/${manifest.gameVersion}/${manifest.gameBuild}`;
+const casTemplate = '/tiles/cas/{z}/{x}/{y}.webp';
+const cas = manifest.regions[0].floors[0].tileTemplate === casTemplate;
+const tileRootPath = cas ? '/tiles/blobs' : `/tiles/${manifest.gameVersion}/${manifest.gameBuild}`;
+const tileIndex = [];
+const indexedFiles = new Set();
 const requirePath = (value, expected) => {
   if (value !== expected) fail(`Unexpected versioned resource path: ${value}`);
 };
@@ -272,7 +276,10 @@ for (const region of manifest.regions) {
   ) {
     fail(`Invalid region game transform: ${region.id}`);
   }
-  for (const floor of region.floors) requirePrefix(floor.tileTemplate, `${tileRootPath}/${region.id}`);
+  for (const floor of region.floors) {
+    if (cas) requirePath(floor.tileTemplate, casTemplate);
+    else requirePrefix(floor.tileTemplate, `${tileRootPath}/${region.id}`);
+  }
   if (region.labels) {
     requirePath(region.labels.path, `${mapRoot}/labels/${region.id}.json`);
     await readRef(region.labels);
@@ -317,7 +324,8 @@ for (const region of manifest.regions) {
   }
   const sources = [{ coverage: region.coverage, floors: region.floors }];
   if (region.satellite) {
-    requirePrefix(region.satellite.tileTemplate, `${tileRootPath}/satellite/${region.id}`);
+    if (cas) requirePath(region.satellite.tileTemplate, casTemplate);
+    else requirePrefix(region.satellite.tileTemplate, `${tileRootPath}/satellite/${region.id}`);
     sources.push({ coverage: region.satellite.coverage, floors: [region.satellite] });
   }
   for (const source of sources) {
@@ -336,13 +344,22 @@ for (const region of manifest.regions) {
           let versionIndex = 0;
           for (let index = 0; index < ranges.length; index += 2) {
             for (let tileX = ranges[index]; tileX <= ranges[index + 1]; tileX += 1) {
-              const tilePath = template
-                .replace('{z}', zoom)
-                .replace('{x}', String(tileX))
-                .replace('{y}', tileY);
+              const version = versions[versionIndex];
+              if (cas && !/^[a-f0-9]{16}$/.test(version)) fail('Invalid tile blob version');
+              const tilePath = cas
+                ? `/tiles/blobs/${version}.webp`
+                : template.replace('{z}', zoom).replace('{x}', String(tileX)).replace('{y}', tileY);
               validatePath(tilePath);
               const tileBytes = await fs.readFile(path.join(publicRoot, tilePath));
-              if (versions[versionIndex] !== hash(tileBytes).slice(0, 7)) {
+              const digest = hash(tileBytes);
+              indexedFiles.add(tilePath);
+              const prefix = floor === region.satellite ? 'satellite/' : '';
+              const suffix = floorId === 'M' ? '' : '_' + floorId.toLowerCase();
+              tileIndex.push({
+                relative: `${prefix}${region.id}/${zoom}/${tileX}_${tileY}${suffix}.webp`,
+                hash: digest,
+              });
+              if (version !== digest.slice(0, cas ? 16 : 7)) {
                 fail(`Tile version mismatch: ${region.id}/${floorId}/${zoom}/${tileX}/${tileY}`);
               }
               versionIndex += 1;
@@ -376,15 +393,8 @@ for (const record of behaviorRecords) {
 
 const tileRoot = path.join(publicRoot, tileRootPath);
 const tileFiles = (await walk(tileRoot)).filter((filename) => filename.endsWith('.webp'));
-if (tileFiles.length !== coveredTiles)
-  fail(`Tile coverage mismatch: ${tileFiles.length} files, ${coveredTiles} indexed`);
-const tileIndex = await Promise.all(
-  tileFiles.map(async (filename) => {
-    const parts = path.relative(tileRoot, filename).split(path.sep);
-    const [tileX, tileName] = parts.splice(-2);
-    return { relative: `${parts.join('/')}/${tileX}_${tileName}`, hash: hash(await fs.readFile(filename)) };
-  }),
-);
+if (tileFiles.length !== indexedFiles.size || (!cas && tileFiles.length !== coveredTiles))
+  fail(`Tile coverage mismatch: ${tileFiles.length} files, ${indexedFiles.size} indexed`);
 tileIndex.sort((left, right) => left.relative.localeCompare(right.relative));
 const tileContentHash = hash(JSON.stringify(tileIndex));
 for (const namespace of ['marker', 'map']) {
@@ -399,15 +409,14 @@ for (const namespace of ['marker', 'map']) {
     warn(`Historical ${namespace} version directories are present: ${versionDirectories.join(', ')}`);
   }
 }
-const tileVersionRoot = path.join(publicRoot, 'tiles', manifest.gameVersion);
-const tileBuildDirectories = (await fs.readdir(tileVersionRoot, { withFileTypes: true }))
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => entry.name);
-if (!tileBuildDirectories.includes(manifest.gameBuild)) {
-  fail(`Missing tiles build directory: ${manifest.gameVersion}/${manifest.gameBuild}`);
-}
-if (tileBuildDirectories.length > 1) {
-  warn(`Historical tiles build directories are present: ${tileBuildDirectories.join(', ')}`);
+if (!cas) {
+  const builds = await fs.readdir(path.join(publicRoot, 'tiles', manifest.gameVersion), {
+    withFileTypes: true,
+  });
+  const names = builds.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  if (!names.includes(manifest.gameBuild))
+    fail(`Missing tiles build directory: ${manifest.gameVersion}/${manifest.gameBuild}`);
+  if (names.length > 1) warn(`Historical tiles build directories are present: ${names.join(', ')}`);
 }
 for (const namespace of ['marker', 'map']) {
   const releases = await fs.readdir(path.join(publicRoot, namespace, manifest.gameVersion), {
@@ -438,7 +447,7 @@ if (
   report.gameBuild !== manifest.gameBuild ||
   report.gameVersionLabel !== manifest.gameVersionLabel ||
   report.tileContentHash !== tileContentHash ||
-  report.tileCount !== tileFiles.length ||
+  report.tileCount !== coveredTiles ||
   report.pointCount !== pointCount ||
   report.typeCount !== Object.keys(types).length ||
   !report.sourceReadOnly ||
@@ -471,7 +480,8 @@ console.log(
       locales: localeEntries.length,
       points: pointCount,
       layers: layerStats,
-      tiles: tileFiles.length,
+      tiles: coveredTiles,
+      tileFiles: tileFiles.length,
       cloudflareChanges: false,
       warnings: warnings.length,
     },

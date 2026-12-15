@@ -22,5 +22,6 @@ describe('tile content versions', () => {
     expect(appendOEMTileVersion('/tile.webp', 'abc 123')).toBe('/tile.webp?v=abc%20123');
     expect(appendOEMTileVersion('/tile.webp?quality=90', 'abc')).toBe('/tile.webp?quality=90&v=abc');
     expect(appendOEMTileVersion('/tile.webp')).toBe('/tile.webp');
+    expect(appendOEMTileVersion('/tiles/blobs/{v}.webp', 'abc 123')).toBe('/tiles/blobs/abc%20123.webp');
   });
 });

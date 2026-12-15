@@ -74,7 +74,7 @@ const checkArguments = [
   'public',
   remoteRoot,
   '--one-way',
-  '--size-only',
+  '--checksum',
   '--fast-list',
   '--s3-no-check-bucket',
 ];
@@ -215,10 +215,10 @@ for (const type of Object.values(typeData)) {
 }
 for (const iconPath of iconPaths) await headObject(iconPath);
 
-const tileChecks = new Map();
+const tileChecks = new Set();
 for (const region of localManifest.regions ?? []) {
-  for (const floor of region.floors ?? []) {
-    const coverage = localManifest.regions.find((entry) => entry.id === region.id)?.coverage ?? {};
+  for (const floor of [...region.floors, ...(region.satellite ? [region.satellite] : [])]) {
+    const coverage = floor.coverage ?? region.coverage;
     let candidate;
     for (const [zoom, floors] of Object.entries(coverage)) {
       const rows = floors?.[floor.id];
@@ -232,13 +232,30 @@ for (const region of localManifest.regions ?? []) {
         .replace('{x}', String(tileX))
         .replace('{y}', tileY);
       const version = floor.tileVersions?.[zoom]?.[tileY]?.[0];
-      candidate = { path: tilePath, query: version ? `?v=${version}` : '' };
+      if (tilePath.startsWith('/tiles/cas/') && !/^[0-9a-f]{16}$/.test(version ?? ''))
+        fail(`Invalid tile version: ${tilePath}`);
+      candidate = tilePath + (version ? `?v=${version}` : '');
       break;
     }
-    if (candidate) tileChecks.set(candidate.path, candidate.query);
+    if (candidate) tileChecks.add(candidate);
   }
 }
-for (const [tilePath, query] of tileChecks) await headObject(tilePath, query);
+for (const tile of tileChecks) {
+  const [tilePath, version] = tile.split('?v=');
+  if (!tilePath.startsWith('/tiles/cas/')) {
+    await headObject(tilePath, version ? `?v=${version}` : '');
+    continue;
+  }
+  const response = await fetch(urlFor(tile), {
+    redirect: 'error',
+    headers: { Origin: 'https://opendfieldmap.org' },
+  });
+  if (!response.ok || !response.headers.get('access-control-allow-origin'))
+    fail(`Tile rewrite or CORS failed: ${tile}`);
+  checkHeaders(tilePath, response);
+  if (hash(Buffer.from(await response.arrayBuffer())).slice(0, 16) !== version)
+    fail(`Wrong tile content: ${tile}`);
+}
 
 console.log(
   JSON.stringify(

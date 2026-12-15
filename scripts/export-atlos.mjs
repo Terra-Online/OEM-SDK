@@ -243,6 +243,7 @@ const subregionsById = new Map(subregions.map((subregion) => [subregion.id, subr
 const { TILE_SIZE, getTileLayers } = await import(
   pathToFileURL(path.join(source, 'src/data/map/tiles.js')).href
 );
+const blobs = new Map();
 const exportTiles = async (tileSource) => {
   const discoveredTileFiles = (await walk(path.join(source, `public/${tileSource}`))).filter((filename) =>
     filename.endsWith('.webp'),
@@ -271,7 +272,9 @@ const exportTiles = async (tileSource) => {
   const coverage = {};
   const tileVersions = {};
   for (const filename of tileFiles) {
-    const relative = path.relative(path.join(source, `public/${tileSource}`), filename);
+    const file = path.relative(path.join(source, `public/${tileSource}`), filename);
+    // Schema 1 exposes one satellite layer. Use Atlos's default daytime imagery.
+    const relative = tileSource === 'satellite' ? file.replace(/^([^/]+)\/light\//, '$1/') : file;
     if (!/^[^/]+\/\d+\/-?\d+_-?\d+(?:_[a-z]\d+)?\.webp$/.test(relative)) continue;
     const content = await fs.readFile(filename);
     const tileHash = sha256(content);
@@ -283,10 +286,14 @@ const exportTiles = async (tileSource) => {
     const rows = (((coverage[regionId] ??= {})[zoom] ??= {})[floorId] ??= {});
     (rows[tileY] ??= []).push(Number(tileX));
     const versionRows = (((tileVersions[regionId] ??= {})[zoom] ??= {})[floorId] ??= {});
-    (versionRows[tileY] ??= {})[tileX] = tileHash.slice(0, 7);
-    const floorSuffix = floorId === 'M' ? '' : `_${floorId.toLowerCase()}`;
-    const target = `tiles/${gameVersion}/${gameBuild}/${tileSource === 'clips' ? '' : 'satellite/'}${regionId}/${zoom}/${tileX}/${tileY}${floorSuffix}.webp`;
-    await write(target, content);
+    const version = tileHash.slice(0, 16);
+    (versionRows[tileY] ??= {})[tileX] = version;
+    if (blobs.has(version)) {
+      if (blobs.get(version) !== tileHash) throw new Error(`Tile hash collision: ${version}`);
+      continue;
+    }
+    blobs.set(version, tileHash);
+    await write(`tiles/blobs/${version}.webp`, content);
   }
 
   for (const [regionId, zooms] of Object.entries(coverage)) {
@@ -564,14 +571,14 @@ for (const [id, config] of Object.entries(regionSource)) {
     },
     floors: floorIds.map((floorId) => ({
       id: floorId,
-      tileTemplate: `/tiles/${gameVersion}/${gameBuild}/${id}/{z}/{x}/{y}${floorId === 'M' ? '' : `_${floorId.toLowerCase()}`}.webp`,
+      tileTemplate: '/tiles/cas/{z}/{x}/{y}.webp',
       tileVersions: floorTileVersions(standardTiles, id, floorId),
       maxNativeZoom: nativeZoom(standardCoverage, floorId),
     })),
     satellite: satelliteCoverage
       ? {
           id: 'M',
-          tileTemplate: `/tiles/${gameVersion}/${gameBuild}/satellite/${id}/{z}/{x}/{y}.webp`,
+          tileTemplate: '/tiles/cas/{z}/{x}/{y}.webp',
           tileVersions: floorTileVersions(satelliteTiles, id, 'M'),
           maxNativeZoom: nativeZoom(satelliteCoverage, 'M'),
           coverage: satelliteCoverage,

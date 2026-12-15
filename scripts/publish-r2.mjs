@@ -176,7 +176,8 @@ if (historyOnly) {
 
 const commonRcloneArgs = [
   '--s3-no-check-bucket',
-  '--ignore-times',
+  '--header-upload',
+  'Cache-Control: public, max-age=31536000, immutable',
   '--transfers',
   String(plan.concurrency),
   '--checkers',
@@ -186,24 +187,31 @@ const commonRcloneArgs = [
   '10s',
   '--stats-one-line',
 ];
+if (plan.groups.some((group) => group.name === 'blobs')) {
+  // Compare R2 ETags before skipping existing keys. Never overwrite a prefix collision.
+  await runRclone([
+    'copy',
+    'public/tiles/blobs',
+    `${remoteRoot}/tiles/blobs`,
+    '--immutable',
+    '--checksum',
+    '--header-upload',
+    'Content-Type: image/webp',
+    ...commonRcloneArgs,
+  ]);
+}
 await runRclone([
   'copy',
   'public',
   remoteRoot,
   '--exclude',
   'channels/stable.json',
-  '--header-upload',
-  'Cache-Control: public, max-age=31536000, immutable',
+  '--exclude',
+  '/tiles/blobs/**',
+  '--ignore-times',
   ...commonRcloneArgs,
 ]);
-await runRclone([
-  'copy',
-  'public/fonts',
-  `${remoteRoot}/fonts`,
-  '--header-upload',
-  'Cache-Control: public, max-age=31536000, immutable',
-  ...commonRcloneArgs,
-]);
+await runRclone(['copy', 'public/fonts', `${remoteRoot}/fonts`, '--ignore-times', ...commonRcloneArgs]);
 
 await runWrangler(['r2', 'bucket', 'cors', 'set', plan.bucket, '--file', localR2Config.corsFile, '--force']);
 const domains = await runWrangler(['r2', 'bucket', 'domain', 'list', plan.bucket], true);

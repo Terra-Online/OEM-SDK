@@ -31,6 +31,7 @@ const groupDefinitions = {
     contentType: 'application/json; charset=utf-8',
     cacheControl: 'public, max-age=31536000, immutable',
   },
+  blobs: { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' },
   webp: { contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable' },
   woff2: { contentType: 'font/woff2', cacheControl: 'public, max-age=31536000, immutable' },
   bin: { contentType: 'application/octet-stream', cacheControl: 'public, max-age=31536000, immutable' },
@@ -47,7 +48,15 @@ let totalBytes = 0;
 for (const filename of files) {
   const key = path.relative(publicRoot, filename).split(path.sep).join('/');
   const extension = path.extname(key).slice(1);
-  const group = key === 'channels/stable.json' ? 'channel' : extension === 'txt' ? 'text' : extension;
+  const group = key.startsWith('tiles/blobs/')
+    ? 'blobs'
+    : key === 'channels/stable.json'
+      ? 'channel'
+      : extension === 'txt'
+        ? 'text'
+        : extension;
+  if (group === 'blobs' && !/^tiles\/blobs\/[a-f0-9]{16}\.webp$/.test(key))
+    throw new Error(`Invalid blob key: ${key}`);
   if (!(group in groups)) throw new Error(`No R2 upload policy for ${key}`);
   const stat = await fs.stat(filename);
   totalBytes += stat.size;

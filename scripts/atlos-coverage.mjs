@@ -4,7 +4,8 @@ function* tiles(source, regions, fromSnapshot) {
 
   for (const [region, zooms] of Object.entries(regions)) {
     for (const [zoom, floors] of Object.entries(zooms)) {
-      for (const [key, rows] of Object.entries(floors)) {
+      const layers = fromSnapshot && source === 'satellite' && floors.light ? { '': floors.light } : floors;
+      for (const [key, rows] of Object.entries(layers)) {
         if (fromSnapshot && key !== '' && !/^_[a-z]\d+$/.test(key))
           throw new Error(`Invalid ${source} floor suffix at ${region} zoom=${zoom}: ${key}`);
         const floor = fromSnapshot ? key.slice(1).toUpperCase() || 'M' : key;

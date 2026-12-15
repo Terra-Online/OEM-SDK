@@ -28,6 +28,9 @@ const check = (clips: Coverage, imagery: Coverage) =>
 describe('Atlos tile coverage', () => {
   it('matches floor suffixes and independent source regions regardless of key order or metadata', () => {
     check(standard, satellite);
+    validateAtlosCoverage(standard, satellite, standardSnapshot, {
+      regions: { Wuling: { 3: { light: sparse, night: main } } },
+    });
   });
 
   it('rejects a missing standard floor or an absent satellite region', () => {
